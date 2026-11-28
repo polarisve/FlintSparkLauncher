@@ -98,8 +98,21 @@ public final class UpdateHandler {
         return false;
     }
 
+    /// FSL: true from the moment an update download starts until it fails or is cancelled
+    /// (on success the launcher restarts). Only one update may run at a time.
+    private static volatile boolean updating;
+
+    public static boolean isUpdating() {
+        return updating;
+    }
+
     public static void updateFrom(RemoteVersion version) {
         checkFxUserThread();
+
+        if (updating) {
+            Controllers.dialog(i18n("fsl.update.running"));
+            return;
+        }
 
         if (OperatingSystem.CURRENT_OS == OperatingSystem.WINDOWS && !OperatingSystem.isWindows7OrLater()) {
             Controllers.dialog(i18n("fatal.apply_update_need_win7", Metadata.PUBLISH_URL), i18n("message.error"), MessageType.ERROR);
@@ -107,6 +120,11 @@ public final class UpdateHandler {
         }
 
         Controllers.dialog(new UpgradeDialog(version, chosen -> {
+            if (updating) { // two upgrade dialogs were open and both were confirmed
+                Controllers.dialog(i18n("fsl.update.running"));
+                return;
+            }
+            updating = true;
             // FSL: download from the faster site found by the network test (the other one is the backup)
             LOG.info("Updating to " + chosen);
             Path downloaded;
@@ -114,6 +132,7 @@ public final class UpdateHandler {
                 downloaded = Files.createTempFile("hmcl-update-", ".jar");
             } catch (IOException e) {
                 LOG.warning("Failed to create temp file", e);
+                updating = false;
                 return;
             }
 
@@ -155,11 +174,13 @@ public final class UpdateHandler {
                         EntryPoint.exit(0);
                     } catch (IOException e) {
                         LOG.warning("Failed to update to " + version, e);
+                        updating = false;
                         Platform.runLater(() -> Controllers.dialog(StringUtils.getStackTrace(e), i18n("update.failed"), MessageType.ERROR));
                     }
 
                 } else {
                     Exception e = executor.getException();
+                    updating = false;
                     LOG.warning("Failed to update to " + version, e);
                     if (!(e instanceof CancellationException)) {
                         Platform.runLater(() -> Controllers.dialog(e.toString(), i18n("update.failed"), MessageType.ERROR));

@@ -378,7 +378,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
     }
 
     private void showUpdateDialog(boolean show) {
-        if (show && getLatestVersion() != null && !Objects.equals(getLatestVersion(), lastShownVersion)
+        if (show && !org.jackhuang.hmcl.upgrade.UpdateHandler.isUpdating()
+                && getLatestVersion() != null && !Objects.equals(getLatestVersion(), lastShownVersion)
                 && !Objects.equals(state().getPromptedVersion(), getLatestVersion().version())
         ) {
             lastShownVersion = getLatestVersion();
