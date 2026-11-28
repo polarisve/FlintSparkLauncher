@@ -657,6 +657,7 @@ public final class FslLaunchCard {
         side.getStyleClass().add("fsl-home-side");
 
         StackPane holder = new StackPane(side, launchView);
+        holder.getStyleClass().add("fsl-home-side-frame");
         StackPane.setAlignment(side, Pos.TOP_CENTER);
         StackPane.setAlignment(launchView, Pos.CENTER);
 

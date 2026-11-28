@@ -476,10 +476,14 @@
 
 /* ---------- Home: left panel and compact launch button ---------- */
 .fsl-home-side {
+    -fx-padding: 14 12 14 12;
+}
+
+/* Background and divider live on the holder so they stay while the side column fades out during launch. */
+.fsl-home-side-frame {
     -fx-background-color: rgba(29, 25, 41, 0.86);
     -fx-border-color: transparent #2A2440 transparent transparent;
     -fx-border-width: 0 1 0 0;
-    -fx-padding: 14 12 14 12;
 }
 
 .launch-pane {
