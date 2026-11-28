@@ -141,13 +141,27 @@ public final class Instances {
         HMCLGameRepository repository = gameInstance.getRepository();
         GameInstanceID instanceId = gameInstance.getId();
         return Controllers.prompt(i18n("instance.manage.rename.message"), (newName, handler) -> {
-            if (newName.equals(instanceId.toString())) {
+            if (newName.equals(gameInstance.getDisplayName()) && newName.equals(instanceId.toString())) {
                 handler.resolve();
+                return;
+            }
+            // FSL: names may repeat. When another instance already uses the folder name, keep this
+            // instance's folder and only change the name that is shown.
+            if (newName.equals(instanceId.toString()) || repository.instanceIdConflicts(newName)) {
+                repository.setDisplayName(instanceId, newName);
+                handler.resolve();
+                repository.refreshAsync()
+                        .thenRunAsync(Schedulers.javafx(), () -> {
+                            if (repository.hasInstance(instanceId)) {
+                                repository.setSelectedInstance(repository.getInstance(instanceId));
+                            }
+                        }).start();
                 return;
             }
             GameInstanceID oldInstanceId = instanceId;
             GameInstanceID newInstanceId = new GameInstanceID(newName);
             if (repository.renameInstance(oldInstanceId, newInstanceId)) {
+                repository.setDisplayName(newInstanceId, null);
                 handler.resolve();
                 repository.refreshAsync()
                         .thenRunAsync(Schedulers.javafx(), () -> {
@@ -158,9 +172,8 @@ public final class Instances {
             } else {
                 handler.reject(i18n("instance.manage.rename.fail"));
             }
-        }, instanceId.toString(),
-            new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId),
-            new Validator(i18n("install.new_game.already_exists"), newVersionName -> !repository.instanceIdConflicts(newVersionName) || newVersionName.equals(instanceId.toString())));
+        }, gameInstance.getDisplayName(),
+            new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId));
     }
 
     public static void exportInstance(HMCLGameInstance gameInstance) {
@@ -247,7 +260,7 @@ public final class Instances {
         Controllers.prompt(
                 new PromptDialogPane.Builder(i18n("instance.manage.duplicate.prompt"), (res, handler) -> {
                     String newInstanceName = ((PromptDialogPane.Builder.StringQuestion) res.get(1)).getValue();
-                    GameInstanceID newInstanceId = new GameInstanceID(newInstanceName);
+                    GameInstanceID newInstanceId = new GameInstanceID(repository.allocateInstanceId(newInstanceName));
                     boolean copySaves = ((PromptDialogPane.Builder.BooleanQuestion) res.get(2)).getValue();
                     Task.runAsync(() -> repository.duplicateInstance(instanceId, newInstanceId, copySaves))
                             .thenComposeAsync(repository.refreshAsync())
@@ -263,9 +276,8 @@ public final class Instances {
                             }).start();
                 })
                         .addQuestion(new PromptDialogPane.Builder.HintQuestion(i18n("instance.manage.duplicate.confirm")))
-                        .addQuestion(new PromptDialogPane.Builder.StringQuestion(null, instanceId.toString(),
-                                new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId),
-                                new Validator(i18n("install.new_game.already_exists"), newVersionName -> !repository.instanceIdConflicts(newVersionName))))
+                        .addQuestion(new PromptDialogPane.Builder.StringQuestion(null, gameInstance.getDisplayName(),
+                                new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId)))
                         .addQuestion(new PromptDialogPane.Builder.BooleanQuestion(i18n("instance.manage.duplicate.duplicate_save"), false)));
     }
 

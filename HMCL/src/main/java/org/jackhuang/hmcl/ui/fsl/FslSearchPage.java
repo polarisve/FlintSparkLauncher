@@ -161,7 +161,8 @@ public final class FslSearchPage extends StackPane implements DecoratorPage {
         String needle = keyword.toLowerCase(Locale.ROOT);
         try {
             card.show(GameDirectoryManager.getSelectedRepository().getDisplayInstances()
-                    .filter(it -> it.getId().toString().toLowerCase(Locale.ROOT).contains(needle))
+                    .filter(it -> it.getDisplayName().toLowerCase(Locale.ROOT).contains(needle)
+                            || it.getId().toString().toLowerCase(Locale.ROOT).contains(needle))
                     .count());
         } catch (RuntimeException e) {
             LOG.warning("Search could not read instances", e);

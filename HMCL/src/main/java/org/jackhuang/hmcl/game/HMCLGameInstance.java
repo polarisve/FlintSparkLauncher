@@ -330,6 +330,13 @@ public class HMCLGameInstance extends DefaultGameInstance {
         return copied;
     }
 
+    /// Returns the name to show for this instance: the name the user chose, which may be shared by
+    /// several instances (a second "26.2" install lives in the folder "26.2-2"), or the folder name.
+    public String getDisplayName() {
+        String saved = getRepository().getSavedDisplayName(getId());
+        return saved != null ? saved : getId().toString();
+    }
+
     /// Returns the first custom icon file found in this instance's root directory.
     ///
     /// @return the icon file, or empty when no supported icon file exists

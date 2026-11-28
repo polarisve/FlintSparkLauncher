@@ -43,6 +43,8 @@ import org.jackhuang.hmcl.util.versioning.VersionNumber;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
+import org.jackhuang.hmcl.util.gson.JsonUtils;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -523,15 +525,88 @@ public final class HMCLGameRepository extends DefaultGameRepository {
             return name;
 
         String base = name.trim();
-        if (!instanceIdConflicts(base))
+        if (!instanceIdConflicts(base)) {
+            setDisplayName(new GameInstanceID(base), null); // drop a name left over from a deleted instance
             return base;
+        }
 
+        String id = base + "-" + System.currentTimeMillis();
         for (int i = 2; i < 10000; i++) {
             String candidate = base + "-" + i;
-            if (!instanceIdConflicts(candidate))
-                return candidate;
+            if (!instanceIdConflicts(candidate)) {
+                id = candidate;
+                break;
+            }
         }
-        return base + "-" + System.currentTimeMillis();
+        setDisplayName(new GameInstanceID(id), base);
+        return id;
+    }
+
+    /// FSL: names shown for instances whose folder name differs from the name the user chose, keyed
+    /// by folder name. Kept in `versions/fsl-names.json` rather than inside the instance folder,
+    /// because installs and duplication require the target folder not to exist yet.
+    private @Nullable Map<String, String> displayNames;
+
+    private Path getDisplayNamesFile() {
+        return getLayout().getBaseDirectory().resolve("versions").resolve("fsl-names.json");
+    }
+
+    private synchronized Map<String, String> loadDisplayNames() {
+        if (displayNames == null) {
+            Map<String, String> map = new java.util.HashMap<>();
+            Path file = getDisplayNamesFile();
+            try {
+                if (Files.isRegularFile(file)) {
+                    Map<String, String> saved = JsonUtils.GSON.fromJson(Files.readString(file),
+                            new com.google.gson.reflect.TypeToken<Map<String, String>>() {
+                            }.getType());
+                    if (saved != null) map.putAll(saved);
+                }
+            } catch (IOException | RuntimeException e) {
+                LOG.warning("Failed to read " + file, e);
+            }
+            displayNames = map;
+        }
+        return displayNames;
+    }
+
+    /// Returns the name the user chose for `instanceId`, or `null` when it is the folder name.
+    public synchronized @Nullable String getSavedDisplayName(GameInstanceID instanceId) {
+        return loadDisplayNames().get(instanceId.toString());
+    }
+
+    /// Sets the name shown for an instance whose folder name had to differ from what the user typed,
+    /// or clears it (`null`) so the folder name is shown again. See [HMCLGameInstance#getDisplayName()].
+    /// Drops the saved name of a deleted instance so a later folder with the same name doesn't inherit it.
+    @Override
+    public boolean removeInstanceFromDisk(GameInstanceID id) {
+        boolean removed = super.removeInstanceFromDisk(id);
+        if (removed) setDisplayName(id, null);
+        return removed;
+    }
+
+    /// The saved name belongs to the old folder name; it must not stick to that name after a rename.
+    @Override
+    public boolean renameInstance(GameInstanceID from, GameInstanceID to) {
+        boolean renamed = super.renameInstance(from, to);
+        if (renamed) setDisplayName(from, null);
+        return renamed;
+    }
+
+    public synchronized void setDisplayName(GameInstanceID instanceId, @Nullable String name) {
+        Map<String, String> map = loadDisplayNames();
+        String key = instanceId.toString();
+        boolean changed = name == null || name.isBlank() || name.trim().equals(key)
+                ? map.remove(key) != null
+                : !name.trim().equals(map.put(key, name.trim()));
+        if (!changed) return;
+        Path file = getDisplayNamesFile();
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, JsonUtils.GSON.toJson(map));
+        } catch (IOException e) {
+            LOG.warning("Failed to save " + file, e);
+        }
     }
 
     public static long getAutoAllocatedMemory(long available, Platform platform) {

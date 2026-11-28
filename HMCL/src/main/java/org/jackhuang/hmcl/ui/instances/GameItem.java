@@ -121,7 +121,7 @@ public class GameItem {
             }
         }, Schedulers.javafx());
 
-        title.set(getId());
+        title.set(gameInstance.getDisplayName());
         image.set(gameInstance.getIconImage());
     }
 

@@ -57,7 +57,7 @@ public class GameAdvancedListItem extends AdvancedListItem {
         unbindIcon();
         if (instance != null) {
             setTitle(i18n("instance.manage.manage"));
-            setSubtitle(instance.getId().toString());
+            setSubtitle(instance.getDisplayName());
             observedIcon = instance.iconImageProperty();
             weakIconListener = new WeakChangeListener<>(iconListener);
             observedIcon.addListener(weakIconListener);
