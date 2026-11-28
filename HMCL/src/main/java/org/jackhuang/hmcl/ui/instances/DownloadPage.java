@@ -173,7 +173,53 @@ public class DownloadPage extends Control implements DecoratorPage {
             saveAs(file);
         } else {
             this.callback.download(page.getDownloadProvider(), instanceReference.repository(), instanceReference.instanceId(), addon, file);
+            if (addon.type() == RemoteAddon.Type.MOD) installRequiredDependencies(file);
         }
+    }
+
+    /// FSL: after a mod is downloaded, also fetch the mods it requires (and what those require),
+    /// picking for each the newest file for the same game version and loader. Mods whose file is
+    /// already in the mods folder are skipped.
+    private void installRequiredDependencies(RemoteAddon.Version file) {
+        DownloadCallback callback = this.callback;
+        var provider = page.getDownloadProvider();
+        HMCLGameInstance instance = instanceReference.instance();
+        java.nio.file.Path modsDir = instance != null ? instance.getRunDirectory().resolve("mods") : null;
+        Task.supplyAsync(() -> {
+            List<Pair<RemoteAddon, RemoteAddon.Version>> found = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            seen.add(file.projectId());
+            java.util.ArrayDeque<RemoteAddon.Version> queue = new java.util.ArrayDeque<>(List.of(file));
+            while (!queue.isEmpty() && found.size() < 30) {
+                RemoteAddon.Version current = queue.poll();
+                for (RemoteAddon.Dependency dependency : current.dependencies()) {
+                    if (dependency.getType() != RemoteAddon.DependencyType.REQUIRED || !seen.add(dependency.getId())) continue;
+                    try {
+                        RemoteAddon dep = dependency.load(provider);
+                        if (dep == RemoteAddon.BROKEN) continue;
+                        RemoteAddon.Version best = dep.data().loadVersions(dependency.getSource().getRepository(), provider)
+                                .filter(v -> v.gameVersions().stream().anyMatch(file.gameVersions()::contains))
+                                .filter(v -> file.loaders().isEmpty() || v.loaders().stream().anyMatch(file.loaders()::contains))
+                                .max(java.util.Comparator.comparing(RemoteAddon.Version::datePublished))
+                                .orElse(null);
+                        if (best == null) continue;
+                        if (modsDir == null || !java.nio.file.Files.exists(modsDir.resolve(best.file().filename()))) {
+                            found.add(Pair.pair(dep, best));
+                        }
+                        queue.add(best);
+                    } catch (Exception e) {
+                        LOG.warning("Failed to resolve dependency " + dependency.getId(), e);
+                    }
+                }
+            }
+            return found;
+        }).whenComplete(Schedulers.javafx(), (found, exception) -> {
+            if (exception != null || found == null || found.isEmpty()) return;
+            for (var pair : found) {
+                callback.download(provider, instanceReference.repository(), instanceReference.instanceId(), pair.key(), pair.value());
+            }
+            Controllers.showToast(i18n("fsl.mods.dependencies.auto", found.size()));
+        }).start();
     }
 
     public void saveAs(RemoteAddon.Version file) {
