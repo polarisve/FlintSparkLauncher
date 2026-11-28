@@ -26,7 +26,6 @@ import javafx.beans.property.DoubleProperty;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.beans.property.SimpleDoubleProperty;
-import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
@@ -63,6 +62,13 @@ import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -79,19 +85,22 @@ public final class FslTaskCenter {
         private final TaskExecutor executor;
         private final TaskListPane steps = new TaskListPane();
         private final DoubleProperty progress = new SimpleDoubleProperty(0);
-        /// Progress of the step that is running right now, reported by the task itself in [0, 1].
-        private final DoubleProperty stepProgress = new SimpleDoubleProperty(0);
-        private final ChangeListener<Number> stepWatcher = (observable, oldValue, newValue) -> {
-            double value = newValue == null ? 0 : newValue.doubleValue();
-            if (Double.isNaN(value) || value < 0) value = 0;
-            else if (value > 1) value = 1;
-            final double stepValue = value;
-            runOnFxThread(() -> {
-                stepProgress.set(stepValue);
-                refresh();
-            });
-        };
-        private @Nullable Task<?> watching;
+
+        /// One install stage (game files, libraries, assets, a loader...). Stages report how many
+        /// files they have to fetch and count each finished file, which gives smooth progress.
+        private static final class Stage {
+            int total;
+            int count;
+            int running;
+            boolean started;
+            boolean finished;
+        }
+
+        /// Stages in hint order; aliases map to the same object. Empty for plain tasks.
+        private final Map<String, Stage> stages = new LinkedHashMap<>();
+        private final List<Stage> stageOrder = new ArrayList<>();
+        /// Every step that is executing right now. Downloads run many steps in parallel.
+        private final Set<Task<?>> running = new LinkedHashSet<>();
         private int total;
         private int done;
 
@@ -101,45 +110,119 @@ public final class FslTaskCenter {
             this.title = title;
             this.executor = executor;
             this.cancellable = cancellable;
+            addHints(executor.getHints());
         }
 
-        /// Recomputes the overall progress as finished steps plus the progress the running step
-        /// reports itself. Without the running step a single-step task (for example a launcher
-        /// update) would stay at 0% from start to finish.
+        private void addHints(Collection<Task.StagesHint> hints) {
+            for (Task.StagesHint hint : hints) {
+                Stage stage = stages.get(hint.stage());
+                if (stage == null) {
+                    stage = new Stage();
+                    stages.put(hint.stage(), stage);
+                    stageOrder.add(stage);
+                }
+                for (String alias : hint.aliases()) stages.putIfAbsent(alias, stage);
+            }
+        }
+
+        private static double taskProgress(Task<?> task) {
+            double value = task.progressProperty().get();
+            return Double.isNaN(value) || value < 0 ? 0 : Math.min(1, value);
+        }
+
+        /// Install tasks: the mean over stages, each stage counted by finished files. A stage without
+        /// a file count (one big download) uses the progress its running steps report.
+        /// Other tasks: finished steps plus the live progress of every running step.
+        /// The value never goes backwards, so newly discovered steps don't make the bar jump back.
         private void refresh() {
-            if (total <= 0) {
-                progress.set(0);
-                return;
+            double value;
+            if (!stageOrder.isEmpty()) {
+                double sum = 0;
+                for (Stage stage : stageOrder) {
+                    if (stage.finished) {
+                        sum += 1;
+                    } else if (stage.total > 0) {
+                        sum += Math.min(0.99, (double) stage.count / stage.total);
+                    } else if (stage.started) {
+                        double best = 0;
+                        for (Task<?> task : running) {
+                            if (stages.get(task.getInheritedStage()) == stage) best = Math.max(best, taskProgress(task));
+                        }
+                        sum += Math.min(0.99, best);
+                    }
+                }
+                value = sum / stageOrder.size();
+            } else if (total > 0) {
+                double live = 0;
+                for (Task<?> task : running) live += taskProgress(task);
+                value = Math.min(1, (done + live) / total);
+            } else {
+                value = 0;
             }
-            double running = Math.max(0, Math.min(1, stepProgress.get()));
-            progress.set(Math.min(1, (done + running) / total));
+            if (value > target) target = value;
         }
 
-        private void watch(Task<?> task) {
-            unwatch();
-            watching = task;
-            stepProgress.set(0);
-            task.progressProperty().addListener(stepWatcher);
-            refresh();
-        }
+        /// Real progress, never decreasing. {@link #progress} is the smoothed value shown on screen.
+        private double target;
+        /// How fast the real progress has been growing lately, per second.
+        private double rate;
+        private double lastTarget;
+        private double sinceChange;
 
-        private void unwatch() {
-            if (watching != null) {
-                watching.progressProperty().removeListener(stepWatcher);
-                watching = null;
+        /// Moves the shown value a frame closer to {@link #target}. Steps report progress about once
+        /// per second, so on top of easing towards the real value the bar keeps going at the recent
+        /// speed for up to one second ahead; it never passes 99% before the task really ends.
+        private void animate(double dt) {
+            if (dt <= 0) return;
+            sinceChange += dt;
+            if (target > lastTarget) {
+                double observed = (target - lastTarget) / Math.max(sinceChange, 0.25);
+                rate = rate == 0 ? observed : rate * 0.7 + observed * 0.3;
+                lastTarget = target;
+                sinceChange = 0;
+            } else if (sinceChange > 3) {
+                rate *= Math.pow(0.5, dt); // stalled: let the forward glide fade out
             }
-            stepProgress.set(0);
-        }
 
-        private static void runOnFxThread(Runnable action) {
-            if (Platform.isFxApplicationThread()) action.run();
-            else Platform.runLater(action);
+            double shown = progress.get();
+            double ahead = Math.min(0.99, target + rate * Math.max(0, 1 - sinceChange));
+            double goal = Math.max(target, ahead);
+            if (shown >= goal) return;
+            // Close a gap within ~0.5 s, but never slower than the recent speed.
+            double step = Math.max((goal - shown) * Math.min(1, dt * 2.5), rate * dt);
+            progress.set(Math.min(goal, shown + step));
         }
     }
 
     private static final ObservableList<Entry> ENTRIES = FXCollections.observableArrayList();
     private static final DoubleProperty TOTAL_PROGRESS = new SimpleDoubleProperty(0);
     private static final DoubleProperty SPEED = new SimpleDoubleProperty(0);
+    /// Every frame: re-read the running steps (they update their own progress without telling the
+    /// executor) and glide the shown value towards the real one, so the bar moves smoothly instead
+    /// of in steps.
+    private static final javafx.animation.AnimationTimer POLL = new javafx.animation.AnimationTimer() {
+        private long last;
+
+        @Override
+        public void start() {
+            last = 0;
+            super.start();
+        }
+
+        @Override
+        public void handle(long now) {
+            if (ENTRIES.isEmpty()) {
+                stop();
+                return;
+            }
+            double dt = last == 0 ? 0 : Math.min(0.1, (now - last) / 1e9);
+            last = now;
+            for (Entry entry : ENTRIES) {
+                entry.refresh();
+                entry.animate(dt);
+            }
+        }
+    };
 
     @SuppressWarnings({"unused", "FieldCanBeLocal"})
     private static final Consumer<FetchTask.SpeedEvent> SPEED_HANDLER = FetchTask.SPEED_EVENT.registerWeak(
@@ -175,27 +258,61 @@ public final class FslTaskCenter {
             @Override
             public void onReady(Task<?> task) {
                 Platform.runLater(() -> {
+                    if (task instanceof Task<?>.StagesHintTask hintTask) entry.addHints(hintTask.getHints());
+                    Entry.Stage stage = task.getStage() == null ? null : entry.stages.get(task.getStage());
+                    if (stage != null) {
+                        stage.started = true;
+                        stage.finished = false;
+                        stage.running++;
+                    }
                     entry.total++;
-                    entry.watch(task);
+                    entry.refresh();
+                });
+            }
+
+            @Override
+            public void onRunning(Task<?> task) {
+                Platform.runLater(() -> {
+                    entry.running.add(task);
+                    entry.refresh();
+                });
+            }
+
+            @Override
+            public void onPropertiesUpdate(Task<?> task) {
+                int stageTotal = task instanceof Task<?>.CountTask ? 0
+                        : task.getProperties().get("total") instanceof Integer n ? n : 0;
+                Platform.runLater(() -> {
+                    if (task instanceof Task<?>.CountTask countTask) {
+                        Entry.Stage stage = entry.stages.get(countTask.getCountStage());
+                        if (stage != null) stage.count++;
+                    } else if (task.getStage() != null) {
+                        Entry.Stage stage = entry.stages.get(task.getStage());
+                        if (stage != null) stage.total += stageTotal;
+                    }
+                    entry.refresh();
                 });
             }
 
             @Override
             public void onFinished(Task<?> task) {
-                Platform.runLater(() -> {
-                    entry.unwatch();
-                    entry.done++;
-                    entry.refresh();
-                });
+                Platform.runLater(() -> finish(task));
             }
 
             @Override
             public void onFailed(Task<?> task, Throwable throwable) {
-                Platform.runLater(() -> {
-                    entry.unwatch();
-                    entry.done++;
-                    entry.refresh();
-                });
+                Platform.runLater(() -> finish(task));
+            }
+
+            private void finish(Task<?> task) {
+                entry.running.remove(task);
+                Entry.Stage stage = task.getStage() == null ? null : entry.stages.get(task.getStage());
+                if (stage != null && --stage.running <= 0) {
+                    stage.running = 0;
+                    stage.finished = true;
+                }
+                entry.done++;
+                entry.refresh();
             }
 
             @Override
@@ -215,6 +332,8 @@ public final class FslTaskCenter {
         });
         entry.progress.addListener(o -> updateTotal());
         ENTRIES.add(entry);
+        // Running steps update their own progress without telling the executor, so poll them.
+        POLL.start();
         updateTotal();
         if (!Controllers.isStopped()) Controllers.showToast(i18n("fsl.task.started", title));
     }
