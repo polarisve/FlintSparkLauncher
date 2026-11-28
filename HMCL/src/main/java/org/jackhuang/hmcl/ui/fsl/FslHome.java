@@ -94,7 +94,7 @@ public final class FslHome {
         return card;
     }
 
-    /// Creates the right side of the home page: the current instance, download shortcuts and a tip.
+    /// Creates the right side of the home page: the current instance card.
     ///
     /// @param currentGame the currently selected game instance, or `null` when there is none
     /// @return the content node, already aligned for a [StackPane]
@@ -115,58 +115,127 @@ public final class FslHome {
         });
         Button manage = Fsl.button(i18n("fsl.home.action.instances"), SVG.DEPLOYED_CODE, Fsl.ButtonKind.SECONDARY);
         manage.setOnAction(e -> Controllers.navigate(Controllers.getGameListPage()));
-        HBox actions = new HBox(16, settings, manage);
+        Button importWorld = Fsl.button(i18n("fsl.home.world.import"), SVG.ADD, Fsl.ButtonKind.SECONDARY);
+        importWorld.setOnAction(e -> {
+            @Nullable HMCLGameInstance game = currentGame.getValue();
+            if (game != null) new org.jackhuang.hmcl.ui.instances.WorldListPage(new javafx.beans.property.SimpleObjectProperty<>(HMCLGameInstance.Optional.of(game))).add();
+        });
+        Button exportWorld = Fsl.button(i18n("fsl.home.world.export"), SVG.OUTPUT, Fsl.ButtonKind.SECONDARY);
+        exportWorld.setOnAction(e -> {
+            @Nullable HMCLGameInstance game = currentGame.getValue();
+            if (game != null) exportWorld(game);
+        });
+        HBox actions = new HBox(16, settings, manage, importWorld, exportWorld);
 
         VBox instanceCard = Fsl.card();
         instanceCard.getStyleClass().add("fsl-card-hero");
-        instanceCard.getChildren().addAll(Fsl.muted(i18n("fsl.home.current")), nameRow, subtitle, actions);
+        // Spare height (the card matches the account card) goes above the buttons, which sit at the bottom
+        Region gap = new Region();
+        VBox.setVgrow(gap, Priority.ALWAYS);
+        instanceCard.getChildren().addAll(Fsl.muted(i18n("fsl.home.current")), nameRow, subtitle, gap, actions);
 
-        HBox shortcuts = new HBox(10,
-                shortcut(SVG.DOWNLOAD, "fsl.home.tile.game", "fsl.home.tile.game.sub",
-                        () -> Controllers.getDownloadPage().showGameDownloads()),
-                shortcut(SVG.EXTENSION, "fsl.home.tile.mod", "fsl.home.tile.mod.sub",
-                        () -> Controllers.getDownloadPage().showModDownloads()),
-                shortcut(SVG.FOLDER, "fsl.home.tile.modpack", "fsl.home.tile.modpack.sub",
-                        () -> Controllers.getDownloadPage().showModpackDownloads()));
-
-        VBox tip = Fsl.card(i18n("fsl.home.tip.title"));
-        tip.getChildren().add(Fsl.muted(i18n("fsl.home.tip")));
-
-        VBox hero = new VBox(12, instanceCard, shortcuts, tip);
+        VBox hero = new VBox(12, instanceCard, createVersionNews());
         hero.setPadding(new Insets(4));
         hero.setPickOnBounds(false);
         StackPane.setAlignment(hero, Pos.TOP_LEFT);
 
         FXUtils.onChangeAndOperate(currentGame, game -> {
             boolean has = game != null;
-            instanceName.setText(has ? game.getId().toString() : i18n("fsl.home.no_instance"));
+            instanceName.setText(has ? game.getDisplayName() : i18n("fsl.home.no_instance"));
             subtitle.setText(i18n(has ? "fsl.home.ready" : "fsl.home.no_instance.subtitle"));
             state.setVisible(has);
             settings.setDisable(!has);
+            importWorld.setDisable(!has);
+            exportWorld.setDisable(!has);
         });
 
         playEntranceOnce(hero);
         return hero;
     }
 
-    /// Creates a clickable shortcut tile that opens a download section.
-    ///
-    /// @param icon        the tile icon
-    /// @param titleKey    i18n key of the title
-    /// @param subtitleKey i18n key of the subtitle
-    /// @param selectTab   selects the matching tab on the download page
-    /// @return the tile
-    private static VBox shortcut(SVG icon, String titleKey, String subtitleKey, Runnable selectTab) {
-        VBox tile = Fsl.card();
-        tile.getStyleClass().add("fsl-card-clickable");
-        tile.getChildren().addAll(icon.createIcon(20), Fsl.title(i18n(titleKey)), Fsl.muted(i18n(subtitleKey)));
-        tile.setOnMouseClicked(e -> {
-            Controllers.navigate(Controllers.getDownloadPage());
-            selectTab.run();
-        });
-        HBox.setHgrow(tile, Priority.ALWAYS);
-        tile.setMaxWidth(Double.MAX_VALUE);
-        return tile;
+    /// Exports a world of `game`: directly when it has one, otherwise after picking it from a list.
+    private static void exportWorld(HMCLGameInstance game) {
+        org.jackhuang.hmcl.task.Task.supplyAsync(() -> org.jackhuang.hmcl.game.World.getWorlds(game.getSavesDirectory()))
+                .whenComplete(org.jackhuang.hmcl.task.Schedulers.javafx(), (worlds, error) -> {
+                    if (error != null || worlds == null || worlds.isEmpty()) {
+                        Controllers.dialog(i18n("fsl.home.world.none"));
+                    } else if (worlds.size() == 1) {
+                        org.jackhuang.hmcl.ui.instances.WorldManageUIUtils.export(worlds.get(0));
+                    } else {
+                        VBox list = Fsl.card(i18n("fsl.home.world.pick"));
+                        list.setMinWidth(360);
+                        for (var world : worlds) {
+                            Button pick = Fsl.button(world.getWorldName(), SVG.PUBLIC, Fsl.ButtonKind.SECONDARY);
+                            pick.setMaxWidth(Double.MAX_VALUE);
+                            pick.setOnAction(e -> {
+                                pick.fireEvent(new org.jackhuang.hmcl.ui.construct.DialogCloseEvent());
+                                org.jackhuang.hmcl.ui.instances.WorldManageUIUtils.export(world);
+                            });
+                            list.getChildren().add(pick);
+                        }
+                        Button cancel = Fsl.button(i18n("button.cancel"), Fsl.ButtonKind.SECONDARY);
+                        cancel.setOnAction(e -> cancel.fireEvent(new org.jackhuang.hmcl.ui.construct.DialogCloseEvent()));
+                        list.getChildren().add(cancel);
+                        Controllers.dialog(list);
+                    }
+                }).start();
+    }
+
+    /// Card with the newest Minecraft release and snapshot from the version manifest. Each row has an
+    /// install button, or shows "installed" when an instance with that name already exists.
+    private static VBox createVersionNews() {
+        VBox card = Fsl.card(i18n("fsl.home.news.title"));
+        Label status = Fsl.muted(i18n("fsl.home.news.loading"));
+        card.getChildren().add(status);
+
+        org.jackhuang.hmcl.download.game.GameRemoteVersion.fetchAsync(
+                        org.jackhuang.hmcl.setting.DownloadProviders.getDownloadProvider())
+                .whenComplete(org.jackhuang.hmcl.task.Schedulers.javafx(), (list, error) -> {
+                    if (error != null || list == null) {
+                        status.setText(i18n("fsl.home.news.failed"));
+                        return;
+                    }
+                    org.jackhuang.hmcl.download.game.GameRemoteVersion release = null, snapshot = null;
+                    for (var version : list) { // newest first
+                        var type = version.getType();
+                        if (release == null && type == org.jackhuang.hmcl.game.ReleaseType.RELEASE) release = version;
+                        if (snapshot == null && type == org.jackhuang.hmcl.game.ReleaseType.SNAPSHOT) snapshot = version;
+                        if (release != null && snapshot != null) break;
+                    }
+                    card.getChildren().remove(status);
+                    if (release != null) card.getChildren().add(newsRow(i18n("fsl.home.news.release"), release));
+                    // A snapshot older than the release is not news
+                    if (snapshot != null && (release == null || snapshot.getReleaseDate().isAfter(release.getReleaseDate())))
+                        card.getChildren().add(newsRow(i18n("fsl.home.news.snapshot"), snapshot));
+                }).start();
+        return card;
+    }
+
+    private static HBox newsRow(String kind, org.jackhuang.hmcl.download.game.GameRemoteVersion version) {
+        Label kindLabel = Fsl.muted(kind);
+        kindLabel.setMinWidth(84);
+        Label name = Fsl.title(version.getSelfVersion());
+        Label date = Fsl.muted(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")
+                .withZone(java.time.ZoneId.systemDefault()).format(version.getReleaseDate()));
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        HBox row = new HBox(12, kindLabel, name, date, gap);
+        row.setAlignment(Pos.CENTER_LEFT);
+
+        var repository = org.jackhuang.hmcl.setting.GameDirectoryManager.getSelectedRepository();
+        boolean installed = repository.isLoaded()
+                && repository.hasInstance(new org.jackhuang.hmcl.game.GameInstanceID(version.getSelfVersion()));
+        if (installed) {
+            row.getChildren().add(Fsl.chip(i18n("fsl.home.news.installed")));
+        } else {
+            Button install = Fsl.button(i18n("fsl.home.news.install"), SVG.DOWNLOAD, Fsl.ButtonKind.SECONDARY);
+            install.setOnAction(e -> {
+                Controllers.navigate(Controllers.getDownloadPage());
+                Controllers.getDownloadPage().installGame(version);
+            });
+            row.getChildren().add(install);
+        }
+        return row;
     }
 
     /// Adds the breathing glow and hover zoom to the launch button group.

@@ -289,7 +289,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
                             FXUtils.installFastTooltip(launchButton, tooltip);
                         } else {
                             launchLabel.setText(i18n("instance.launch"));
-                            currentLabel.setText(currentGame.getId().toString());
+                            currentLabel.setText(currentGame.getDisplayName());
                             graphic.getChildren().setAll(launchLabel, currentLabel);
                             FXUtils.setOnActionWithCooldown(launchButton, MainPage.this::launch);
                             if (tooltip != null)
@@ -361,6 +361,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
 
         // FSL: like PCL, launching shows the launch card in the middle, account stays at top, button disappears
         Node accountCard = FslHome.createAccountCard();
+        // The instance card on the right is exactly as tall as the account card, so both edges line up
+        ((Region) hero.getChildren().get(0)).minHeightProperty().bind(((Region) accountCard).heightProperty());
         Region sideColumn = (Region) org.jackhuang.hmcl.ui.fsl.FslLaunchCard.wrap(accountCard, launchPane);
         // The inner column already carries fsl-home-side; adding it here too drew a second,
         // inset background and left a step at the top-left corner.
@@ -369,7 +371,8 @@ public final class MainPage extends StackPane implements DecoratorPage {
         // Cancel this page's padding (20) plus the root content padding (.fsl-page-content: 4 6)
         // so the panel touches the window edges and lines up with the title bar
         StackPane.setMargin(sideColumn, new Insets(-24, 0, -24, -26));
-        StackPane.setMargin(hero, new Insets(0, 0, 0, 236));
+        // -14 lines the instance card up with the top of the account card on the left
+        StackPane.setMargin(hero, new Insets(-14, 0, 0, 236));
         getChildren().addAll(sideColumn, hero, updatePane);
 
     }
