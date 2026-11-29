@@ -548,6 +548,10 @@ public final class DefaultGameRepositoryDraft implements GameRepositoryDraft {
         @Nullable Path backup = backupFile(target, rollbackDirectory, "manifest-", ".json");
         applied.add(new AppliedFile(target, backup));
         Files.writeString(target, json);
+
+        // Another launcher may rewrite this version json later and drop the `patches` section,
+        // so the installed mod loaders are mirrored into a side-car record next to it.
+        GameLoaderState.write(target, manifest);
     }
 
     /// Copies a completed primary JAR into its permanent instance location while retaining a

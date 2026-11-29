@@ -178,6 +178,12 @@ public class DownloadListPage extends Control implements DecoratorPage, PageAwar
                     .map(DefaultGameInstance::getId)
                     .toList());
             @Nullable HMCLGameInstance repositorySelection = repository.getSelectedInstance();
+            // FSL: a fresh profile has no "selected instance" at all, and an empty selection used to
+            // turn "one-click install" into "install this single file" without any hint. Default to
+            // the first instance so the required mods are always resolved for a real instance.
+            if (repositorySelection == null && !instances.isEmpty()) {
+                repositorySelection = repository.getInstance(instances.get(0));
+            }
             selectedInstance.set(repositorySelection != null ? repositorySelection.getId() : null);
         }
     }

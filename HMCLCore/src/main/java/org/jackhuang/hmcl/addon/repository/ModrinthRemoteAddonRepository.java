@@ -483,7 +483,11 @@ public final class ModrinthRemoteAddonRepository implements RemoteAddonRepositor
                             throw new IllegalStateException("Broken datas");
                         }
 
-                        return RemoteAddon.Dependency.ofGeneral(DEPENDENCY_TYPE.get(dependency.dependencyType), RemoteAddon.Source.MODRINTH, dependency.projectId);
+                        // FSL: Modrinth tells us which file of the dependency the author built
+                        // against (`version_id`); keep it so the exact version gets installed
+                        // instead of the newest one, which is what broke mods at runtime.
+                        return RemoteAddon.Dependency.ofVersioned(DEPENDENCY_TYPE.get(dependency.dependencyType),
+                                RemoteAddon.Source.MODRINTH, dependency.projectId, dependency.versionId(), null);
                     }).filter(Objects::nonNull).collect(Collectors.toList()),
                     gameVersions,
                     loaders.stream().map(AddonLoader::of).toList()

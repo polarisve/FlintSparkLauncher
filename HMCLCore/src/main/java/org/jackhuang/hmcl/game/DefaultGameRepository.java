@@ -365,6 +365,10 @@ public abstract class DefaultGameRepository implements GameRepository {
             manifest = manifest.withId(id);
         }
 
+        // The version json is shared with other launchers that may rewrite it and drop FSL's
+        // patches; restore the installed mod loaders from the side-car record in that case.
+        manifest = GameLoaderState.restore(json, manifest);
+
         return createInstance(snapshot, id, manifest, manifestFileOverride);
     }
 

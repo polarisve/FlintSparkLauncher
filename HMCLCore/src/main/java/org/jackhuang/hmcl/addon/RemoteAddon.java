@@ -69,25 +69,44 @@ public record RemoteAddon(String slug, String author, String title, String descr
 
         private final @Nullable String id;
 
+        /// FSL: the exact version of the dependency the depending file was built against
+        /// (Modrinth's `version_id`). When it is known, that version must be used instead of
+        /// picking the newest file of the dependency project.
+        private final @Nullable String versionId;
+
+        /// FSL: the version range declared for the dependency (e.g. `>=1.2 <1.3`, `1.2.x`), used
+        /// when the depending file only names the project but constrains its version.
+        private final @Nullable String versionRange;
+
         private transient RemoteAddon remoteAddon = null;
 
-        private Dependency(DependencyType type, @Nullable Source source, @Nullable String id) {
+        private Dependency(DependencyType type, @Nullable Source source, @Nullable String id,
+                           @Nullable String versionId, @Nullable String versionRange) {
             this.type = type;
             this.source = source;
             this.id = id;
+            this.versionId = versionId == null || versionId.isBlank() ? null : versionId.trim();
+            this.versionRange = versionRange == null || versionRange.isBlank() ? null : versionRange.trim();
         }
 
         public static Dependency ofGeneral(DependencyType type, Source source, String id) {
+            return ofVersioned(type, source, id, null, null);
+        }
+
+        /// FSL: a dependency that also carries the version (or version range) the depending
+        /// file declared for it.
+        public static Dependency ofVersioned(DependencyType type, Source source, String id,
+                                             @Nullable String versionId, @Nullable String versionRange) {
             if (type == DependencyType.BROKEN) {
                 return ofBroken();
             } else {
-                return new Dependency(type, source, id);
+                return new Dependency(type, source, id, versionId, versionRange);
             }
         }
 
         public static Dependency ofBroken() {
             if (BROKEN_DEPENDENCY == null) {
-                BROKEN_DEPENDENCY = new Dependency(DependencyType.BROKEN, null, null);
+                BROKEN_DEPENDENCY = new Dependency(DependencyType.BROKEN, null, null, null, null);
             }
             return BROKEN_DEPENDENCY;
         }
@@ -104,6 +123,23 @@ public record RemoteAddon(String slug, String author, String title, String descr
         @Nullable
         public String getId() {
             return this.id;
+        }
+
+        /// FSL: the exact version declared for this dependency, or null when only the project is named.
+        @Nullable
+        public String getVersionId() {
+            return this.versionId;
+        }
+
+        /// FSL: the version range declared for this dependency, or null when nothing is declared.
+        @Nullable
+        public String getVersionRange() {
+            return this.versionRange;
+        }
+
+        /// FSL: whether the depending file says anything about which version it needs.
+        public boolean hasVersionConstraint() {
+            return this.versionId != null || this.versionRange != null;
         }
 
         public RemoteAddon load(DownloadProvider downloadProvider) throws IOException {
