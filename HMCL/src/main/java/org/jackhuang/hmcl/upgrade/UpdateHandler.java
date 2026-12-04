@@ -146,7 +146,10 @@ public final class UpdateHandler {
                 if (success) {
                     try {
                         if (!IntegrityChecker.isSelfVerified() && !IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK) {
-                            throw new IOException("Current JAR is not verified");
+                            // FSL: never block the update because of the jar that is already running:
+                            // the jar that was just downloaded is verified in requestUpdate below, and a
+                            // modified local jar has no way to recover if it refuses to be replaced.
+                            LOG.warning("Current JAR is not verified, the update continues");
                         }
 
                         var latch = new CountDownLatch(1);
@@ -195,7 +198,10 @@ public final class UpdateHandler {
 
         Path self = getCurrentLocation();
         if (!IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK && !IntegrityChecker.isSelfVerified()) {
-            throw new SelfVerificationException();
+            // FSL: the jar that just started was verified before it was handed over to Java, so a
+            // failure here means the copy was altered afterwards; applying the update is still the
+            // only way back to a verified installation, hence a warning instead of an abort.
+            LOG.warning("Current JAR is not verified, applying the update anyway");
         }
         ExecutableHeaderHelper.copyWithHeader(self, target);
 

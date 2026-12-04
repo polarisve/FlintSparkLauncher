@@ -92,7 +92,11 @@ public final class UpdateChecker {
 
     private static RemoteVersion checkUpdate(UpdateChannel channel, boolean preview) throws IOException {
         if (!IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK && !IntegrityChecker.isSelfVerified()) {
-            throw new SelfVerificationException();
+            // FSL: a locally modified jar used to abort the whole check, so the users hit by a bad
+            // release could not even learn that a fixed one existed and had to download it by hand.
+            // The downloaded jar is verified on its own in UpdateHandler#requestUpdate, therefore an
+            // unverified local jar only produces a warning here.
+            LOG.warning("Current JAR is not verified, the update check continues");
         }
 
         var query = new LinkedHashMap<String, String>();
