@@ -22,7 +22,6 @@ import javafx.beans.InvalidationListener;
 import javafx.beans.WeakInvalidationListener;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -55,7 +54,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.function.Consumer;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -86,31 +84,30 @@ public final class SettingsPage extends ScrollPane {
             {
                 FslUpdateCard updateCard = new FslUpdateCard(Metadata.FULL_TITLE, SVG.UPDATE.createIcon(18));
 
-                Button recheckButton = Fsl.button(i18n("fsl.update.check_again"), SVG.REFRESH, Fsl.ButtonKind.PRIMARY);
+                // FSL: 「检查更新」只负责检查；更新动作交给右侧独立的「更新」按钮
+                Button recheckButton = Fsl.button(i18n("fsl.update.check"), SVG.REFRESH, Fsl.ButtonKind.SECONDARY);
+                recheckButton.setOnAction(e -> UpdateChecker.requestCheckUpdate(
+                        UpdateChannel.STABLE, settings().acceptPreviewUpdateProperty().get()));
 
-                // FSL: 检测到新版本后，按钮切换为「更新」，点击直接开始更新
-                Node recheckIcon = SVG.REFRESH.createIcon(15);
-                Node upgradeIcon = SVG.UPDATE.createIcon(15);
-                Consumer<Boolean> syncUpdateButton = hasUpdate -> {
-                    recheckButton.setText(i18n(hasUpdate ? "fsl.update.do_update" : "fsl.update.check_again"));
-                    recheckButton.setGraphic(hasUpdate ? upgradeIcon : recheckIcon);
-                    recheckButton.setGraphicTextGap(6);
-                };
+                // FSL: 「更新日志」与「检查更新」保持同一种边框样式
+                Button changelogButton = Fsl.button(i18n("fsl.update.changelog"), Fsl.ButtonKind.SECONDARY);
+                changelogButton.setOnAction(e -> showChangelog());
 
-                recheckButton.setOnAction(e -> {
+                // FSL: 「更新」按钮默认置灰，仅在检测到新版本时点亮
+                Button updateButton = Fsl.button(i18n("fsl.update.do_update"), SVG.UPDATE, Fsl.ButtonKind.PRIMARY);
+                updateButton.setGraphicTextGap(6);
+                updateButton.setDisable(true);
+                updateButton.setOnAction(e -> {
                     RemoteVersion latest = UpdateChecker.getLatestVersion();
                     if (UpdateChecker.isOutdated() && latest != null) {
                         UpdateHandler.updateFrom(latest);
-                    } else {
-                        UpdateChecker.requestCheckUpdate(
-                                UpdateChannel.STABLE, settings().acceptPreviewUpdateProperty().get());
                     }
                 });
 
-                Button changelogButton = Fsl.button(i18n("fsl.update.changelog"), Fsl.ButtonKind.GHOST);
-                changelogButton.setOnAction(e -> showChangelog());
-
-                updateCard.trailing().getChildren().addAll(changelogButton, recheckButton);
+                // FSL: 更新日志/检查更新整组往左移一点，右侧留给「更新」按钮
+                updateCard.trailing().setSpacing(8);
+                updateCard.trailing().setPadding(new Insets(0, 16, 0, 0));
+                updateCard.trailing().getChildren().addAll(changelogButton, recheckButton, updateButton);
 
                 updateListener = any -> {
                     RemoteVersion latest = UpdateChecker.getLatestVersion();
@@ -121,14 +118,14 @@ public final class SettingsPage extends ScrollPane {
                     boolean hasUpdate = UpdateChecker.isOutdated() && latest != null;
 
                     if (UpdateChecker.isCheckingUpdate()) {
-                        syncUpdateButton.accept(false);
                         recheckButton.setDisable(true);
+                        updateButton.setDisable(true);
                         updateCard.setStatus(i18n("fsl.update.checking_network"), FslUpdateCard.Tone.BUSY);
                         return;
                     }
 
-                    syncUpdateButton.accept(hasUpdate);
                     recheckButton.setDisable(false);
+                    updateButton.setDisable(!hasUpdate);
 
                     Throwable t = UpdateChecker.errorProperty().get();
                     if (t != null) {

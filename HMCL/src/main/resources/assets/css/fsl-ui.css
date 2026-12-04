@@ -205,6 +205,17 @@
     -fx-opacity: 0.45;
 }
 
+/* 主按钮禁用时（如设置页未检测到新版本的"更新"按钮）彻底失去高亮，静默为灰态 */
+.fsl-btn-primary:disabled {
+    -fx-background-color: rgba(90, 77, 128, 0.40);
+    -fx-text-fill: -fsl2-muted;
+    -fx-effect: none;
+}
+
+.fsl-btn-primary:disabled .svg {
+    -fx-fill: -fsl2-muted;
+}
+
 /* Keyboard focus must not leave a permanent ring: after a mouse click the button keeps
    the focus (e.g. the home page "实例设置" button that opens a settings window), which used
    to paint a 2 px primary border forever. The border follows hover only. */
