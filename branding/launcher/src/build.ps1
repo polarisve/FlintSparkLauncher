@@ -62,7 +62,7 @@ New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $BuildDir 'obj') | Out-Null
 
 # --- Generate config.h and the resource script from the templates ---
-$version = '1.1.0.0'
+$version = '1.0.0.0'
 $versionParts = $version.Split('.')
 
 $configTemplate = Get-Content -LiteralPath (Join-Path $src 'HMCL\config.h.in') -Raw
