@@ -49,7 +49,11 @@ public final class UpdateChecker {
                         || Metadata.isNightly()
                         || latest.channel() == UpdateChannel.NIGHTLY
                         || latest.channel() != UpdateChannel.getChannel()) {
-                    return !latest.version().equals(Metadata.VERSION);
+                    // FSL: compare versions instead of matching the raw strings. A bare inequality
+                    // test pushed a launcher that was equal to or ahead of the published build back
+                    // to the older file whenever the release was flagged as forced or nightly.
+                    int cmp = VersionNumber.compare(Metadata.VERSION, latest.version());
+                    return cmp < 0 || (cmp != 0 && isDevelopmentVersion(latest.version()));
                 } else {
                     return VersionNumber.compare(Metadata.VERSION, latest.version()) < 0;
                 }
@@ -110,15 +114,27 @@ public final class UpdateChecker {
         return RemoteVersion.fetch(channel, preview, urls).withFastestSource();
     }
 
+    /// FSL: 「重新下载启动器资源」用的入口。直接向所有更新源要一份最新版本元数据，
+    /// 不做「本地版本是否更旧」的比较：本地已是最新版本、或者本地启动器文件损坏导致
+    /// 更新流程失败时，依然能拿到官方最新完整包的地址，并按当前网络速度挑更新源。
+    public static RemoteVersion fetchLatest(UpdateChannel channel, boolean preview) throws IOException {
+        return checkUpdate(channel, preview);
+    }
+
     private static boolean isDevelopmentVersion(String version) {
         return version.contains("@") || // eg. @develop@
                 version.contains("SNAPSHOT"); // eg. 3.5.SNAPSHOT
     }
 
     public static void requestCheckUpdate(UpdateChannel channel, boolean preview) {
-        // FSL has no update server yet; never fall back to upstream HMCL updates.
-        if (Metadata.HMCL_UPDATE_URL.isBlank())
+        // FSL: HMCL_UPDATE_URL may stay empty on purpose so that nothing falls back to the upstream
+        // HMCL update server, while UPDATE_URLS can still be populated. Only give up when there is
+        // no source at all, and report it instead of silently acting as if we were up to date.
+        if (Metadata.UPDATE_URLS.isEmpty()) {
+            LOG.warning("No update source is configured");
+            Platform.runLater(() -> error.set(new IOException("No update source is configured")));
             return;
+        }
         Platform.runLater(() -> {
             if (isCheckingUpdate())
                 return;

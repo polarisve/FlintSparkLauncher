@@ -23,12 +23,15 @@ import org.jackhuang.hmcl.util.platform.Platform;
 import javax.swing.JOptionPane;
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
+import java.lang.module.ModuleFinder;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CancellationException;
+import java.util.stream.Stream;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
@@ -95,13 +98,25 @@ public final class JavaRuntimeRepair {
     }
 
     /// Whether the running JVM reports every module FSL needs.
+    ///
+    /// [ModuleLayer#findModule] 只返回「已被解析」的模块。以 classpath 方式启动时，boot layer
+    /// 并不会把 JDK 里的可选模块全部解析进来（例如 JDK 25 上的 jdk.crypto.ec 就不在其中），
+    /// 只看 boot layer 会把完整的 JDK 误判成「运行时缺模块」，触发一次无谓的重新下载运行时
+    /// 与重启。因此 boot layer 里没有的模块再用系统模块镜像复核一次，只有镜像里也不存在
+    /// 才算真正缺失。
     private static List<String> findMissingModules() {
         List<String> missing = new ArrayList<>();
         try {
             ModuleLayer bootLayer = ModuleLayer.boot();
+            ModuleFinder systemModules = ModuleFinder.ofSystem();
             for (String module : REQUIRED_MODULES) {
-                if (bootLayer.findModule(module).isEmpty())
-                    missing.add(module);
+                if (bootLayer.findModule(module).isPresent())
+                    continue;
+                if (systemModules.find(module).isPresent()) {
+                    LOG.info("Module " + module + " is present in the JDK image but not resolved in the boot layer");
+                    continue;
+                }
+                missing.add(module);
             }
         } catch (Throwable e) {
             LOG.warning("Failed to inspect the modules of the current Java runtime", e);
@@ -231,6 +246,81 @@ public final class JavaRuntimeRepair {
         }
 
         return String.join("\n", details);
+    }
+
+    /// FSL: 「重新下载启动器资源」用。带着 [`LauncherResourceReset#REDOWNLOAD_FLAG`] 启动进来时，
+    /// 本地那份运行时已经被删掉了，这里用与首次启动完全相同的链路（国内镜像并行竞速、分段并发）
+    /// 把最新运行时重新拉回来、备好 JavaFX 模块，再用新运行时重启进入正常流程。
+    public static void redownloadRuntimeResources(String[] args) {
+        int featureVersion = JavaRuntimeBootstrap.PREFERRED_FEATURE_VERSION;
+        if (featureVersion < JavaRuntimeBootstrap.MINIMUM_FEATURE_VERSION)
+            featureVersion = JavaRuntimeBootstrap.MINIMUM_FEATURE_VERSION;
+
+        LOG.info("Redownloading the launcher runtime Java " + featureVersion + " into "
+                + JavaRuntimeBootstrap.installRoot());
+        try {
+            removeRuntimeDirectories();
+            JavaRuntimeBootstrap.Candidate candidate = downloadRuntime(featureVersion);
+            LOG.info("The launcher runtime has been downloaded to " + candidate.getHome());
+            JavaRuntimeBootstrap.restart(candidate, withoutRedownloadFlag(args));
+        } catch (CancellationException e) {
+            LOG.info("User cancelled downloading the launcher resources, exiting");
+            EntryPoint.exit(0);
+        } catch (Throwable e) {
+            LOG.warning("Failed to redownload the launcher resources", e);
+            if (!isHeadless()) {
+                JOptionPane.showMessageDialog(null, describeFailure(e),
+                        i18n("fsl.update.redownload.failed.title"), JOptionPane.ERROR_MESSAGE);
+            }
+            EntryPoint.exit(1);
+        }
+    }
+
+    /// 清理脚本已经删过一次目录了，这里再兜一次底：残留的半份运行时会让 `download` 直接
+    /// 复用那份不完整的结果，必须清干净才会真的重新下载。
+    private static void removeRuntimeDirectories() {
+        Path root = JavaRuntimeBootstrap.installRoot();
+        if (!Files.isDirectory(root))
+            return;
+
+        List<Path> stale = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(root, "jre-*")) {
+            for (Path path : stream)
+                stale.add(path);
+        } catch (IOException e) {
+            LOG.warning("Failed to list the installed runtimes in " + root, e);
+            return;
+        }
+
+        for (Path path : stale)
+            deleteRecursively(path);
+    }
+
+    private static void deleteRecursively(Path path) {
+        if (path == null || !Files.exists(path))
+            return;
+        try (Stream<Path> stream = Files.walk(path)) {
+            stream.sorted(Comparator.reverseOrder()).forEach(file -> {
+                try {
+                    Files.deleteIfExists(file);
+                } catch (IOException e) {
+                    LOG.warning("Failed to delete " + file, e);
+                }
+            });
+        } catch (IOException e) {
+            LOG.warning("Failed to delete " + path, e);
+        }
+    }
+
+    private static String[] withoutRedownloadFlag(String[] args) {
+        if (args == null)
+            return new String[0];
+        List<String> result = new ArrayList<>();
+        for (String arg : args) {
+            if (!LauncherResourceReset.REDOWNLOAD_FLAG.equalsIgnoreCase(arg))
+                result.add(arg);
+        }
+        return result.toArray(new String[0]);
     }
 
     private static JavaRuntimeBootstrap.Candidate downloadRuntime(int featureVersion) throws IOException {

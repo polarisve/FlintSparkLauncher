@@ -41,7 +41,12 @@ import org.jackhuang.hmcl.game.HMCLGameInstance;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.animation.AnimationUtils;
 import javafx.scene.control.Button;
+import javafx.scene.control.OverrunStyle;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.RowConstraints;
+import javafx.scene.text.TextAlignment;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.fsl.ds.Fsl;
@@ -125,7 +130,29 @@ public final class FslHome {
             @Nullable HMCLGameInstance game = currentGame.getValue();
             if (game != null) exportWorld(game);
         });
-        HBox actions = new HBox(16, settings, manage, importWorld, exportWorld);
+        // A fixed 2x2 grid keeps every action the same standard size, whatever the label length
+        // of the active language, and centres the label inside each cell.
+        GridPane actions = new GridPane();
+        actions.setHgap(12);
+        actions.setVgap(8);
+        actions.setMaxWidth(Double.MAX_VALUE);
+        for (int i = 0; i < 2; i++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(50);
+            column.setHgrow(Priority.ALWAYS);
+            column.setFillWidth(true);
+            actions.getColumnConstraints().add(column);
+
+            RowConstraints row = new RowConstraints();
+            row.setMinHeight(ACTION_HEIGHT);
+            row.setPrefHeight(ACTION_HEIGHT);
+            row.setVgrow(Priority.NEVER);
+            actions.getRowConstraints().add(row);
+        }
+        actions.add(standardAction(settings), 0, 0);
+        actions.add(standardAction(manage), 1, 0);
+        actions.add(standardAction(importWorld), 0, 1);
+        actions.add(standardAction(exportWorld), 1, 1);
 
         VBox instanceCard = Fsl.card();
         instanceCard.getStyleClass().add("fsl-card-hero");
@@ -179,6 +206,23 @@ public final class FslHome {
                         Controllers.dialog(list);
                     }
                 }).start();
+    }
+
+    /// Standard height of the home page action buttons.
+    private static final double ACTION_HEIGHT = 34;
+
+    /// Gives a home page action the standard size: it fills its grid cell width, keeps a fixed
+    /// height and centres its label, so all four actions look identical in every language.
+    private static Button standardAction(Button button) {
+        button.setMinWidth(0);
+        button.setMinHeight(ACTION_HEIGHT);
+        button.setPrefHeight(ACTION_HEIGHT);
+        button.setMaxHeight(ACTION_HEIGHT);
+        button.setMaxWidth(Double.MAX_VALUE);
+        button.setAlignment(Pos.CENTER);
+        button.setTextAlignment(TextAlignment.CENTER);
+        button.setTextOverrun(OverrunStyle.ELLIPSIS);
+        return button;
     }
 
     /// Card with the newest Minecraft release and snapshot from the version manifest. Each row has an

@@ -488,6 +488,11 @@ public abstract class FetchTask<T extends @UnknownNullability Object> extends Ta
                 } catch (FileNotFoundException ex) {
                     LOG.warning("Failed to download " + url + ", not found" + (redirects == null ? "" : ", redirects: " + redirects), ex);
                     throw toDownloadException(url, ex, exceptions); // we will not try this URL again
+                } catch (ChecksumMismatchException ex) {
+                    // FSL: fetching the same bytes again cannot fix a checksum mismatch. Retrying it
+                    // used to run up to six complete downloads of a broken release before failing.
+                    LOG.warning("Checksum mismatch while downloading " + NetworkUtils.dropQuery(url), ex);
+                    throw toDownloadException(url, ex, exceptions);
                 } catch (Exception ex) {
                     if (exceptions == null)
                         exceptions = new ArrayList<>();
@@ -497,8 +502,9 @@ public abstract class FetchTask<T extends @UnknownNullability Object> extends Ta
                     LOG.warning("Failed to download " + url + ", repeat times: " + attempts + (redirects == null ? "" : ", redirects: " + redirects), ex);
 
                     if (attempts < attemptsLimit - 1) {
-                        // Wait for a while before retrying
-                        Thread.sleep(200);
+                        // FSL: exponential backoff instead of a flat 200 ms pause, so that a short
+                        // network hiccup or a rate limit has time to clear before the next attempt.
+                        Thread.sleep(Math.min(200L << Math.min(attempts, 4), 3000L));
                     }
                 }
             }

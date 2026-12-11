@@ -17,6 +17,9 @@
  */
 package org.jackhuang.hmcl.ui.fsl;
 
+import java.util.ArrayDeque;
+import java.util.Queue;
+
 import javafx.animation.*;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
@@ -129,9 +132,17 @@ public final class FslLaunchCard {
         /// Timestamp of the previous frame, 0 until the timer is (re)started.
         private long lastNanos;
 
+        /// Real progress seen on the previous frame and the moment it last moved: together they
+        /// tell the pump how long the pipeline has been silent, which decides how far the bar is
+        /// allowed to run ahead of the real value.
+        private double lastActual;
+        private long lastAdvanceNanos;
+
         @Override
         public void start() {
             lastNanos = 0;
+            lastActual = 0;
+            lastAdvanceNanos = 0;
             super.start();
         }
 
@@ -143,19 +154,32 @@ public final class FslLaunchCard {
             lastNanos = now;
             dt = Math.max(0.001, Math.min(0.1, dt));
 
-            double shown = PROGRESS.get();
-            if (actualProgress >= shown) {
-                double diff = actualProgress - shown;
-                // PCL nudges `ShowProgress` towards the real value instead of assigning it; keeping a
-                // constant floor speed makes even a large step report (e.g. 98 % -> 100 %) read as
-                // loading rather than as a jump.
-                double step = Math.max(diff * 3.0, 0.10) * dt;
-                shown += Math.min(step, diff);
-            } else {
-                shown = actualProgress;
+            if (actualProgress > lastActual) {
+                lastActual = actualProgress;
+                lastAdvanceNanos = now;
             }
-            if (actualProgress - shown < 0.0005) shown = actualProgress;
-            PROGRESS.set(Math.max(0, Math.min(1, shown)));
+
+            // PCL never lets the bar freeze between two task reports, and neither may we: a single
+            // long task (补全文件, 登录, 解压 natives) reports nothing until it is over, which is
+            // what made the bar stand still and then jump. The lead below is that same idea taken
+            // conservatively: it is tiny (5 % at most), it only grows while the real progress
+            // stands still, and it stays well below 100 % so the bar never claims to be done.
+            double stalled = lastAdvanceNanos == 0 ? 0 : (now - lastAdvanceNanos) / 1_000_000_000.0;
+            double target = actualProgress >= 1
+                    ? 1
+                    : Math.min(0.995, actualProgress + Math.min(0.05, 0.004 + stalled * 0.004));
+
+            // Ease towards the target instead of assigning it: the rate is proportional to the
+            // distance left, so a 10 % report reads as a short acceleration rather than as a jump,
+            // and the constant floor keeps the crawl visible even when the distance is tiny. The
+            // bar never moves backwards, so a target behind the shown value is simply ignored
+            // (a launch expands its task graph while it runs, which lowers the computed ratio).
+            double shown = PROGRESS.get();
+            double diff = target - shown;
+            if (diff > 0) {
+                double rate = Math.max(0.05, diff * 4.0);
+                PROGRESS.set(Math.max(0, Math.min(1, Math.min(target, shown + rate * dt))));
+            }
         }
     };
 
@@ -176,6 +200,7 @@ public final class FslLaunchCard {
             return;
         }
         current = executor;
+        cancelRequested = false;
         step = LaunchStep.JAVA;
         stepDone = 0;
         stepTotal = 0;
@@ -183,8 +208,9 @@ public final class FslLaunchCard {
         actualProgress = 0;
         INSTANCE.set(instance);
         TITLE.set(i18n("fsl.launch.title"));
-        STEP.set(i18n(LaunchStep.JAVA.key()));
+        showStep(i18n(LaunchStep.JAVA.key()), true);
         LAUNCHED.set(false);
+        windowReadyPending = false;
         LOGIN_METHOD.set(Accounts.getLocalizedLoginTypeName(Accounts.getAccountFactory(Accounts.getSelectedAccount())));
         PROGRESS.set(0);
         SPEED.set(0);
@@ -226,15 +252,16 @@ public final class FslLaunchCard {
                         if (executor.isCancelled()) {
                             finish(executor);
                         } else {
-                            // PCL jumps to 100 % only once the process is up and the launcher
-                            // waits for the game window; the card then goes away.
+                            // PCL jumps to 100 % only once the process is up and then keeps the
+                            // card on screen (等待游戏窗口出现) until the game window shows up. The
+                            // card is dismissed by windowReady() / gameExited(), never by a fixed
+                            // delay: a fixed delay ended the animation seconds before the window
+                            // appeared, which is exactly the gap this wait removes.
                             FINISHED.set(true);
                             if (!LAUNCHED.get()) {
                                 enter(LaunchStep.WINDOW);
                             }
-                            PauseTransition pause = new PauseTransition(Duration.millis(1500));
-                            pause.setOnFinished(e -> finish(executor));
-                            pause.play();
+                            waitForWindow(executor);
                         }
                     }
                 });
@@ -242,8 +269,101 @@ public final class FslLaunchCard {
         });
     }
 
+    /// How long the card keeps waiting for the game window once the pipeline is done. This is only
+    /// the safety net for a window that never shows up (a crash, or a platform where no window can
+    /// be detected); the normal path is [ #windowReady() ].
+    private static final long WINDOW_WAIT_TIMEOUT_MILLIS = 60_000L;
+
+    private static @Nullable PauseTransition windowWait;
+
+    /// The bar must be readable at 100 % even when the window shows up almost at once (a detection
+    /// that fires on the first log line hands over in a few milliseconds).
+    private static final long WINDOW_READ_MIN_MILLIS = 800L;
+
+    /// When the window wait started; only valid while [ #windowWait ] is armed.
+    private static long windowWaitStartNanos;
+
+    /// The window can log its first line before the pipeline reports it is done. The event is kept
+    /// here so the wait that is armed a moment later does not sit on a window that is already up.
+    private static boolean windowReadyPending;
+
+    /// Keeps the card up (bar at 100 %, 等待游戏窗口出现) while the game window is pending.
+    private static void waitForWindow(TaskExecutor executor) {
+        stopWindowWait();
+        if (windowReadyPending) {
+            windowReadyPending = false;
+            FslDiag.log("card: window was already ready before the wait was armed -> finish");
+            finish(executor);
+            return;
+        }
+        windowWaitStartNanos = System.nanoTime();
+        PauseTransition wait = new PauseTransition(Duration.millis(WINDOW_WAIT_TIMEOUT_MILLIS));
+        wait.setOnFinished(e -> {
+            FslDiag.log("card: no game window within " + WINDOW_WAIT_TIMEOUT_MILLIS + "ms -> finish");
+            windowWait = null;
+            finish(executor);
+        });
+        windowWait = wait;
+        wait.play();
+    }
+
+    private static void stopWindowWait() {
+        if (windowWait != null) {
+            windowWait.stop();
+            windowWait = null;
+        }
+    }
+
+    /// Called by the process listener the instant the game window exists: the launch is over and
+    /// the card is dismissed only now, so the whole launch animation covers the window wait instead
+    /// of finishing seconds before the window appears.
+    public static void windowReady() {
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(FslLaunchCard::windowReady);
+            return;
+        }
+        @Nullable TaskExecutor executor = current;
+        FslDiag.log("card: game window ready, current=" + (executor != null));
+        if (executor == null || windowWait == null) {
+            // Nothing is being waited for yet: remember it for the wait that is armed right after.
+            windowReadyPending = true;
+            return;
+        }
+        stopWindowWait();
+        long elapsedMillis = (System.nanoTime() - windowWaitStartNanos) / 1_000_000L;
+        long remaining = WINDOW_READ_MIN_MILLIS - elapsedMillis;
+        if (remaining <= 0) {
+            finish(executor);
+            return;
+        }
+        // The window came up before the 100 % bar could be read: dismiss the card a beat later.
+        PauseTransition pause = new PauseTransition(Duration.millis(remaining));
+        pause.setOnFinished(e -> {
+            if (current == executor) {
+                finish(executor);
+            }
+        });
+        pause.play();
+    }
+
+    /// Called by the process listener when the process is gone: never leave the card waiting for a
+    /// window that can no longer appear.
+    public static void gameExited() {
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(FslLaunchCard::gameExited);
+            return;
+        }
+        if (windowWait == null) {
+            return;
+        }
+        FslDiag.log("card: game process exited during the window wait -> finish");
+        windowReady();
+    }
+
     private static void finish(TaskExecutor executor) {
+        FslDiag.log("card: finish(), current=" + (current == executor));
         if (current == executor) {
+            stopWindowWait();
             current = null;
             processStopper = null;
             PROGRESS_PUMP.stop();
@@ -255,12 +375,90 @@ public final class FslLaunchCard {
 
     private static @Nullable Runnable processStopper;
 
+    /// Set the instant the cancel button is pressed and cleared only by the next launch.
+    /// HMCL's executors stop at task boundaries only, so a cancel that lands while the JVM is
+    /// already being spawned used to leave the game starting behind a card that had just
+    /// disappeared. Every step that can still bring a game up checks this flag instead.
+    private static volatile boolean cancelRequested;
+
+    /// @return whether the user pressed cancel for the launch that is currently running
+    public static boolean isCancelRequested() {
+        return cancelRequested;
+    }
+
+    /// Every step label is guaranteed to stay on screen for at least this long. Steps hand over to
+    /// the next one within a few milliseconds on a warm start, so the label used to be overwritten
+    /// before it could be read; the queue below replays them one at a time instead of dropping them.
+    private static final long STEP_MIN_DWELL_MILLIS = 200L;
+
+    private static final Queue<String> STEP_QUEUE = new ArrayDeque<>();
+    private static @Nullable PauseTransition stepDwell;
+
+    /// Shows a step label, keeping each one readable for [#STEP_MIN_DWELL_MILLIS].
+    ///
+    /// @param label the already localized label
+    /// @param reset true to clear anything still queued and show the label immediately
+    private static void showStep(String label, boolean reset) {
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(() -> showStep(label, reset));
+            return;
+        }
+        if (reset) {
+            stopStepDwell();
+            STEP.set(label);
+            return;
+        }
+        if (!STEP_QUEUE.isEmpty() && STEP_QUEUE.peek().equals(label)) {
+            return;
+        }
+        if (STEP_QUEUE.isEmpty() && label.equals(STEP.get()) && stepDwell != null) {
+            return;
+        }
+        STEP_QUEUE.add(label);
+        pumpStep();
+    }
+
+    private static void pumpStep() {
+        if (stepDwell != null) {
+            return;
+        }
+        String next = STEP_QUEUE.poll();
+        if (next == null) {
+            return;
+        }
+        STEP.set(next);
+        PauseTransition dwell = new PauseTransition(Duration.millis(STEP_MIN_DWELL_MILLIS));
+        dwell.setOnFinished(e -> {
+            stepDwell = null;
+            pumpStep();
+        });
+        stepDwell = dwell;
+        dwell.play();
+    }
+
+    private static void stopStepDwell() {
+        if (stepDwell != null) {
+            stepDwell.stop();
+            stepDwell = null;
+        }
+        STEP_QUEUE.clear();
+    }
+
     /// Called once the game process exists: cancelling then also stops the game.
     ///
     /// @param stopper stops the game process
     public static void setProcessStopper(Runnable stopper) {
         if (!Platform.isFxApplicationThread()) {
             Platform.runLater(() -> setProcessStopper(stopper));
+            return;
+        }
+        if (cancelRequested) {
+            // The process appeared after the user already cancelled: kill it before it can show a
+            // window instead of waiting for a cancel that will never come again.
+            try {
+                stopper.run();
+            } catch (RuntimeException ignored) {
+            }
             return;
         }
         processStopper = stopper;
@@ -278,6 +476,11 @@ public final class FslLaunchCard {
 
     /// Cancel button: stops the launch (and the game if it already started), hides the card at once.
     private static void cancelLaunch() {
+        FslDiag.log("card: cancel button pressed");
+        // The flag goes up first: everything the pipeline still has in flight (the process that
+        // is being spawned right now, the last download, the window wait) has to see the cancel.
+        cancelRequested = true;
+
         @Nullable TaskExecutor executor = current;
         @Nullable Runnable stopper = processStopper;
         processStopper = null;
@@ -288,7 +491,11 @@ public final class FslLaunchCard {
             }
         }
         if (executor != null) {
-            executor.cancel();
+            try {
+                executor.cancel();
+            } catch (IllegalStateException ignored) {
+                // Already finished: the game process, if any, was stopped above.
+            }
             finish(executor);
         }
     }
@@ -437,6 +644,11 @@ public final class FslLaunchCard {
             Platform.runLater(() -> enter(next));
             return;
         }
+        if (cancelRequested) {
+            // The launch is already being torn down: a late step must not revive the card, and it
+            // must not leave a stale `pending` behind that the next attempt would resume from.
+            return;
+        }
         if (current == null) {
             // The card is attached a moment after the executor starts; remember where the pipeline
             // already is so the first frame shows the right step instead of resetting to 获取 Java.
@@ -452,7 +664,7 @@ public final class FslLaunchCard {
         stepDone = 0;
         stepTotal = 0;
         stepProgress = 0;
-        STEP.set(i18n(next.key()));
+        showStep(i18n(next.key()), false);
         if (next == LaunchStep.WINDOW || next == LaunchStep.END) {
             // PCL: `IsLaunched` (等待游戏窗口出现 / 结束处理) is exactly when the bar reads 100 %.
             LAUNCHED.set(true);

@@ -86,3 +86,6 @@ fsl-secrets.properties
 
 # FSL local launcher data (accounts.json / logs / state), never commit
 /.fsl/
+
+# FSL runtime data (logs/themes written next to the jar)
+/HMCL/.fsl/

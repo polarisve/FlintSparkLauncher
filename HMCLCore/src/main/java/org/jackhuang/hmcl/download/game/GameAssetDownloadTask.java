@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -85,14 +86,28 @@ public final class GameAssetDownloadTask extends Task<Void> {
             throw new GameAssetIndexDownloadTask.GameAssetIndexMalformedException();
         }
 
+        List<AssetObject> objects = new ArrayList<>(index.getObjects().values());
+        int total = objects.size();
+        GameRepository gameRepository = dependencyManager.getGameRepository();
+
+        // FSL: 逐个 stat 上千个 asset object 是启动关键路径上的串行 IO。
+        // 缺失文件检测语义完全不变（仍然对每个 object 做 isRegularFile），只是把探测改成并行。
+        Path[] files = new Path[total];
+        boolean[] missing = new boolean[total];
+        IntStream.range(0, total).parallel().forEach(i -> {
+            Path file = gameRepository.getLayout().getAssetObject(objects.get(i));
+            files[i] = file;
+            missing[i] = !Files.isRegularFile(file);
+        });
+
         int progress = 0;
-        for (AssetObject assetObject : index.getObjects().values()) {
+        for (int i = 0; i < total; i++) {
             if (isCancelled())
                 throw new InterruptedException();
 
-            GameRepository gameRepository = dependencyManager.getGameRepository();
-            Path file = gameRepository.getLayout().getAssetObject(assetObject);
-            boolean download = !Files.isRegularFile(file);
+            AssetObject assetObject = objects.get(i);
+            Path file = files[i];
+            boolean download = missing[i];
             try {
                 if (!download && integrityCheck && !assetObject.validateChecksum(file, true))
                     download = true;
@@ -112,8 +127,12 @@ public final class GameAssetDownloadTask extends Task<Void> {
                 dependencyManager.getCacheRepository().tryCacheFile(file, CacheRepository.SHA1, assetObject.hash());
             }
 
-            updateProgress(++progress, index.getObjects().size());
+            // FSL: 每 64 个降频刷新一次，避免几千次进度通知把扫描拖慢；末位单独补一次。
+            if (++progress % 64 == 0) {
+                updateProgress(progress, total);
+            }
         }
+        updateProgress(total, total);
 
         if (!dependencies.isEmpty()) {
             getProperties().put("total", dependencies.size());

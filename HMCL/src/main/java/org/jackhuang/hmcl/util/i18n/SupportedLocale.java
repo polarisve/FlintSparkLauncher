@@ -43,7 +43,9 @@ public final class SupportedLocale {
     public static final SupportedLocale DEFAULT = new SupportedLocale();
 
     public static boolean isExperimentalSupported(Locale locale) {
-        return "ar".equals(locale.getLanguage());
+        // FSL: Arabic is complete now, keep it in the normal language list so that it can be
+        // picked from the settings page instead of being filtered out as experimental-only.
+        return false;
     }
 
     private static final ConcurrentMap<Locale, SupportedLocale> LOCALES = new ConcurrentHashMap<>();
@@ -70,6 +72,19 @@ public final class SupportedLocale {
                 list.add(1, list.remove(i));
                 break;
             }
+        }
+        // FSL: Arabic is listed right below Ukrainian in the language picker
+        int arabicIndex = -1, ukrainianIndex = -1;
+        for (int i = 1; i < list.size(); i++) {
+            String name = list.get(i).getName();
+            if ("ar".equals(name)) {
+                arabicIndex = i;
+            } else if ("uk".equals(name)) {
+                ukrainianIndex = i;
+            }
+        }
+        if (arabicIndex >= 0 && ukrainianIndex >= 0 && arabicIndex < ukrainianIndex) {
+            list.add(ukrainianIndex, list.remove(arabicIndex));
         }
         return List.copyOf(list);
     }

@@ -37,6 +37,7 @@ import org.jackhuang.hmcl.setting.JavaVersionType;
 import org.jackhuang.hmcl.setting.LauncherVisibility;
 import org.jackhuang.hmcl.task.*;
 import org.jackhuang.hmcl.ui.*;
+import org.jackhuang.hmcl.ui.fsl.FslDiag;
 import org.jackhuang.hmcl.ui.fsl.FslLaunchCard;
 import org.jackhuang.hmcl.ui.construct.DialogCloseEvent;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane.MessageType;
@@ -158,6 +159,8 @@ public final class LauncherHelper {
         HMCLGameRepository repository = repository();
         DefaultDependencyManager dependencyManager = repository.getDependency();
         // Resolve already deduplicated libraries; apply loader-specific argument repairs for this launch.
+        final long launchT0 = System.nanoTime();
+        FslDiag.timing("launch: begin");
         var launchManifest = new AtomicReference<>(LaunchManifestNormalizer.repairForLaunch(gameInstance.getResolvedManifest()));
         boolean integrityCheck = gameInstance.unmarkLaunchedAbnormally();
         CountDownLatch launchingLatch = new CountDownLatch(1);
@@ -170,6 +173,7 @@ public final class LauncherHelper {
                 .thenComposeAsync(java -> {
                     javaVersionRef.set(Objects.requireNonNull(java));
                     launchManifest.set(NativePatcher.patchNative(gameInstance, launchManifest.get(), java, setting, javaArguments));
+                    FslDiag.timing("stage 1/5 java+native ready " + msSince(launchT0));
                     if (setting.getInheritable(GameSettings::notCheckGameProperty))
                         return null;
                     return Task.allOf(
@@ -218,10 +222,12 @@ public final class LauncherHelper {
                 }).withStage("launch.state.dependencies")
                 // FSL: PCL's 补全文件 loader — the verification/fix pass is exactly that step
                 .thenComposeAsync(() -> {
+                    FslDiag.timing("stage 2/5 libraries+assets checked " + msSince(launchT0));
                     FslLaunchCard.enter(FslLaunchCard.LaunchStep.FIX_FILES);
                     return new GameVerificationFixTask(gameInstance, gameInstance.getVersion(), launchManifest.get());
                 })
                 .thenComposeAsync(() -> {
+                    FslDiag.timing("stage 3/5 verification+fix done " + msSince(launchT0));
                     if (setting.getInheritable(GameSettings::allowAutoAgentProperty)
                             || setting.getInheritable(GameSettings::noJVMOptionsProperty)
                             || setting.getInheritable(GameSettings::noOptimizingJVMOptionsProperty)
@@ -247,6 +253,7 @@ public final class LauncherHelper {
                 // FSL: PCL's 内存优化 loader, done on the launcher heap before the arguments are built
                 .thenComposeAsync(authInfo -> memoryOptimize().thenApplyAsync(ignored -> authInfo))
                 .thenComposeAsync(authInfo -> Task.supplyAsync(() -> {
+                    FslDiag.timing("stage 4/5 login+memory done " + msSince(launchT0));
                     FslLaunchCard.enter(FslLaunchCard.LaunchStep.ARGUMENTS);
                     LaunchOptions.Builder launchOptionsBuilder = gameInstance.getLaunchOptions(
                             javaVersionRef.get(), repository.getBaseDirectory(), javaAgents, javaArguments, scriptFile != null);
@@ -288,8 +295,7 @@ public final class LauncherHelper {
                     }
 
                     LaunchOptions launchOptions = launchOptionsBuilder.create();
-
-                    LOG.info("Here's the structure of game mod directory:\n" + FileUtils.printFileStructure(gameInstance.getModsDirectory(), 10));
+                    FslDiag.timing("stage 5/5 arguments built " + msSince(launchT0));
 
                     return new HMCLGameLauncher(
                             gameInstance,
@@ -302,7 +308,48 @@ public final class LauncherHelper {
                     );
                 }).thenComposeAsync(launcher -> { // launcher is prev task's result
                     if (scriptFile == null) {
-                        return Task.supplyAsync(launcher::launch);
+                        // FSL: the cancel button must win even when it is pressed while the JVM is
+                        // already being spawned. HMCL's executor only stops at task boundaries, so
+                        // without the check below the game kept coming up behind a card that had
+                        // just been dismissed: the process is registered for cancellation first,
+                        // then killed immediately if the cancel arrived in the meantime.
+                        return Task.supplyAsync(() -> {
+                            FslDiag.log("launch: spawning the JVM");
+                            ManagedProcess process = launcher.launch();
+                            try {
+                                FslDiag.log("launch: spawned pid=" + (process.getProcess() == null ? "?" : process.getProcess().pid()));
+                            } catch (RuntimeException ignored) {
+                            }
+                            FslDiag.log("launch: cmd=" + String.join(" ", process.getCommands()));
+                            try {
+                                final Process raw = process.getProcess();
+                                if (raw != null) {
+                                    Thread watch = new Thread(() -> {
+                                        try {
+                                            int code = raw.waitFor();
+                                            FslDiag.log("launch: game JVM exited, code=" + code
+                                                    + ", cancelRequested=" + FslLaunchCard.isCancelRequested()
+                                                    + ", running=" + process.isRunning());
+                                        } catch (InterruptedException e) {
+                                            FslDiag.log("launch: exit watcher interrupted");
+                                        } catch (RuntimeException e) {
+                                            FslDiag.log("launch: exit watcher failed: " + e);
+                                        }
+                                    }, "fsl-exit-watch");
+                                    watch.setDaemon(true);
+                                    watch.start();
+                                }
+                            } catch (RuntimeException e) {
+                                FslDiag.log("launch: cannot watch exit: " + e);
+                            }
+                            FslLaunchCard.setProcessStopper(process::stop);
+                            FslDiag.log("launch: registered stopper #312, cancelRequested=" + FslLaunchCard.isCancelRequested());
+                            if (FslLaunchCard.isCancelRequested()) {
+                                FslDiag.log("launch: cancel arrived before spawn finished -> stopping the process");
+                                process.stop();
+                            }
+                            return process;
+                        });
                     } else {
                         return Task.supplyAsync(() -> {
                             launcher.makeLaunchScript(scriptFile);
@@ -310,20 +357,29 @@ public final class LauncherHelper {
                         });
                     }
                 }).thenAcceptAsync(process -> { // process is LaunchTask's result
+                    FslDiag.log("launch: process task accepted, cancelRequested=" + FslLaunchCard.isCancelRequested());
+                    if (FslLaunchCard.isCancelRequested()) {
+                        // Cancelled while the process was being spawned: it is already stopped, and
+                        // the card must not be brought back to life for the window wait.
+                        return;
+                    }
                     // FSL: PCL's 等待游戏窗口出现 loader — the process is up, the window is pending
                     FslLaunchCard.enter(FslLaunchCard.LaunchStep.WINDOW);
                     if (scriptFile == null) {
                         PROCESSES.add(new WeakReference<>(process));
+                        // FSL: register the stopper before the launcher may quit, so cancelling
+                        // during the window wait still kills the game instead of letting it start.
+                        FslLaunchCard.setProcessStopper(process::stop);
+                        FslDiag.log("launch: registered stopper #336 (window wait)");
                         if (launcherVisibility == LauncherVisibility.CLOSE)
                             Launcher.stopApplication();
                         else
                         {
                             launchingStepsPane.setCancel(it -> {
+                                FslDiag.log("launch: task dialog cancel pressed -> stopping the process");
                                 process.stop();
                                 it.fireEvent(new DialogCloseEvent());
                             });
-                            // FSL: cancel on the launch card also stops the game once it is running
-                            org.jackhuang.hmcl.ui.fsl.FslLaunchCard.setProcessStopper(process::stop);
                         }
                     } else {
                         runLater(() -> {
@@ -445,6 +501,11 @@ public final class LauncherHelper {
         });
 
         executor.start();
+    }
+
+    /// Formats the time elapsed since [#launch0] started, for the launch timing marks.
+    private static String msSince(long t0) {
+        return "+" + ((System.nanoTime() - t0) / 1_000_000L) + "ms";
     }
 
     private static Task<JavaRuntime> checkGameState(HMCLGameInstance gameInstance, GameSettings.Effective setting, GameInstanceManifest manifest) {
@@ -1030,8 +1091,14 @@ public final class LauncherHelper {
             Runtime runtime = Runtime.getRuntime();
             long max = runtime.maxMemory();
             long used = max - runtime.freeMemory();
-            int ticks = Math.min(60, Math.max(4, (int) (used / (64L << 20))));
+            // FSL: 内存优化原本是 PCL 风格的纯 sleep 等待（最多 60 tick = 6s），实测占启动关键路径 1.5s+。
+            // 这里只保留 1~2 个 tick 让进度条动一下，不再阻塞实际启动链路。
+            int ticks = Math.min(2, Math.max(1, (int) (used / (512L << 20))));
             for (int i = 0; i < ticks; i++) {
+                if (FslLaunchCard.isCancelRequested()) {
+                    // The cancel button must not have to wait out the remaining ticks.
+                    break;
+                }
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException e) {
@@ -1212,6 +1279,9 @@ public final class LauncherHelper {
                             lwjgl = true;
                             // FSL: PCL's 结束处理 loader — the game window is ready, the launch is wrapped up
                             FslLaunchCard.enter(FslLaunchCard.LaunchStep.END);
+                            // FSL: the launch card stays up until this very moment, so the launch
+                            // animation ends together with the window instead of seconds before it.
+                            FslLaunchCard.windowReady();
                             finishLaunch();
                         }
                     } finally {
@@ -1234,6 +1304,10 @@ public final class LauncherHelper {
             }
 
             launchingLatch.countDown();
+
+            // FSL: a process that dies before its window shows up must not leave the launch card
+            // waiting for the full window timeout.
+            FslLaunchCard.gameExited();
 
             if (exitType == ExitType.INTERRUPTED)
                 return;

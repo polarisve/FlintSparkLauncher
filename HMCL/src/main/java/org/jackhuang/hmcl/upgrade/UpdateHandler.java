@@ -39,9 +39,11 @@ import org.jackhuang.hmcl.util.platform.OperatingSystem;
 
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
@@ -75,14 +77,16 @@ public final class UpdateHandler {
             return true;
         }
 
-        if (args.length == 2 && args[0].equals("--apply-to")) {
+        // FSL: --reinstall-to 是「重新下载启动器资源」用的落地参数，比普通更新多做一步：
+        // 先把当前版本的启动器文件删掉，再把全新下载的整包装回去。
+        if (args.length == 2 && (args[0].equals("--apply-to") || args[0].equals("--reinstall-to"))) {
             if (OperatingSystem.CURRENT_OS == OperatingSystem.WINDOWS && !OperatingSystem.isWindows7OrLater()) {
                 SwingUtils.showErrorDialog(i18n("fatal.apply_update_need_win7", Metadata.PUBLISH_URL));
                 return true;
             }
 
             try {
-                applyUpdate(Paths.get(args[1]));
+                applyUpdate(Paths.get(args[1]), args[0].equals("--reinstall-to"));
             } catch (IOException e) {
                 LOG.warning("Failed to apply update", e);
                 SwingUtils.showErrorDialog(i18n("fatal.apply_update_failure", Metadata.MANUAL_UPDATE_URL) + "\n" + StringUtils.getStackTrace(e));
@@ -193,7 +197,105 @@ public final class UpdateHandler {
         }));
     }
 
-    private static void applyUpdate(Path target) throws IOException {
+    /// FSL: 「重新下载启动器资源」。它不是更新：不看本地版本新旧、不弹更新确认框，
+    /// 直接把当前版本的启动器文件删掉，再从官方更新源拿最新版本的整份启动器资源写回原位。
+    /// 更新源由调用方传进来的版本决定（`RemoteVersion#withFastestSource` 已按当前网络挑过最快源）。
+    ///
+    /// 用于更新流程走不通、或者本地启动器文件损坏的场景：玩家点一下就能拿回一份官方最新版本。
+    public static void redownload(RemoteVersion version) {
+        checkFxUserThread();
+
+        if (updating) {
+            Controllers.dialog(i18n("fsl.update.running"));
+            return;
+        }
+
+        if (OperatingSystem.CURRENT_OS == OperatingSystem.WINDOWS && !OperatingSystem.isWindows7OrLater()) {
+            Controllers.dialog(i18n("fatal.apply_update_need_win7", Metadata.PUBLISH_URL), i18n("message.error"), MessageType.ERROR);
+            return;
+        }
+
+        updating = true;
+        LOG.info("Redownloading launcher resources from " + version);
+
+        Path downloaded;
+        try {
+            downloaded = Files.createTempFile("fsl-redownload-", ".jar");
+        } catch (IOException e) {
+            LOG.warning("Failed to create temp file", e);
+            updating = false;
+            return;
+        }
+
+        Task<?> task = new HMCLDownloadTask(version, downloaded);
+        TaskExecutor executor = task.executor();
+        Controllers.taskDialog(executor, i18n("fsl.task.redownload", version.version()), TaskCancellationAction.NORMAL);
+        thread(() -> {
+            boolean success = executor.test();
+
+            if (success) {
+                try {
+                    var latch = new CountDownLatch(1);
+                    Platform.runLater(() -> {
+                        try {
+                            SettingsManager.savePendingChanges();
+                        } finally {
+                            latch.countDown();
+                        }
+                    });
+
+                    try {
+                        latch.await();
+                    } catch (InterruptedException ignored) {
+                        // Ignore
+                    }
+
+                    try {
+                        FileSaver.waitForAllSaves();
+                    } catch (InterruptedException ignored) {
+                        // Ignore
+                    }
+
+                    requestReinstall(downloaded, getCurrentLocation());
+                    EntryPoint.exit(0);
+                } catch (IOException e) {
+                    LOG.warning("Failed to reinstall launcher resources", e);
+                    updating = false;
+                    Platform.runLater(() -> Controllers.dialog(StringUtils.getStackTrace(e), i18n("update.failed"), MessageType.ERROR));
+                }
+            } else {
+                Exception e = executor.getException();
+                updating = false;
+                LOG.warning("Failed to download launcher resources", e);
+                if (!(e instanceof CancellationException)) {
+                    Platform.runLater(() -> Controllers.dialog(e.toString(), i18n("update.failed"), MessageType.ERROR));
+                }
+            }
+        });
+    }
+
+    /// FSL: 「重新下载启动器资源」用。先把上一次更新留在临时目录里的启动器包删掉，
+    /// 保证接下来下载到的是全新的一整份资源，而不是复用可能已经损坏的旧文件。
+    public static void clearStaleUpdatePackages() {
+        Path tmp = Paths.get(System.getProperty("java.io.tmpdir"));
+        // FSL: 除了更新用的临时包，也要清掉「重新下载启动器资源」上一次没走完留下的整包
+        for (String glob : new String[]{"hmcl-update-*.jar", "fsl-redownload-*.jar"}) {
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(tmp, glob)) {
+                for (Path path : stream) {
+                    try {
+                        Files.deleteIfExists(path);
+                        LOG.info("Removed stale update package " + path);
+                    } catch (IOException e) {
+                        LOG.warning("Failed to remove stale update package " + path, e);
+                    }
+                }
+            } catch (IOException e) {
+                LOG.warning("Failed to clean stale update packages", e);
+            }
+        }
+    }
+
+    private static void applyUpdate(Path target, boolean reinstall) throws IOException {
         LOG.info("Applying update to " + target);
 
         Path self = getCurrentLocation();
@@ -203,7 +305,24 @@ public final class UpdateHandler {
             // only way back to a verified installation, hence a warning instead of an abort.
             LOG.warning("Current JAR is not verified, applying the update anyway");
         }
-        ExecutableHeaderHelper.copyWithHeader(self, target);
+
+        if (reinstall) {
+            // FSL: 「重新下载启动器资源」不覆盖旧文件，而是把当前版本的启动器文件直接删掉，
+            // 再把刚下载的整份新文件放回原路径：磁盘上不会留下半新半旧的残件。
+            // 新文件先写成同后缀的临时文件（exe 头按后缀从新包里取，不依赖旧文件），
+            // 只有写成功了才删旧文件，避免下载或写入异常时把启动器删成残废。
+            Path staged = target.resolveSibling(stagedName(target));
+            ExecutableHeaderHelper.copyWithHeader(self, staged);
+            LOG.info("Removing current launcher " + target);
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException e) {
+                LOG.warning("Failed to remove the old launcher, it will be replaced instead", e);
+            }
+            Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING);
+        } else {
+            ExecutableHeaderHelper.copyWithHeader(self, target);
+        }
 
         Optional<Path> newFilename = tryRename(target, Metadata.VERSION);
         if (newFilename.isPresent()) {
@@ -224,6 +343,22 @@ public final class UpdateHandler {
             IntegrityChecker.verifyJar(updateTo);
         }
         startJava(updateTo, "--apply-to", self.toString());
+    }
+
+    /// FSL: 「重新下载启动器资源」的落地：校验新下载的整包，再用 --reinstall-to 启动它，
+    /// 由新进程删掉当前版本的启动器文件并把新文件放回原位。
+    private static void requestReinstall(Path downloaded, Path self) throws IOException {
+        if (!IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK) {
+            IntegrityChecker.verifyJar(downloaded);
+        }
+        startJava(downloaded, "--reinstall-to", self.toString());
+    }
+
+    /// FSL: 重下时新文件的临时名，保留原后缀（exe 的头部要按后缀从新包里取）。
+    private static String stagedName(Path target) {
+        String name = target.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? name + ".new" : name.substring(0, dot) + ".new" + name.substring(dot);
     }
 
     public static void startJava(Path jar, String... appArgs) throws IOException {

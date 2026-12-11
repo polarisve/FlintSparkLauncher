@@ -59,6 +59,12 @@ public final class EntryPoint {
                 initIcon();
         }
 
+        // FSL: 「重新下载启动器资源」把本机资源删掉后用这个开关重新启动一次，此时先把运行时
+        // 按当前网络最快的镜像重新下载回来，再用新运行时进入正常流程（成功即重启，不返回）。
+        if (LauncherResourceReset.hasRedownloadFlag(args)) {
+            JavaRuntimeRepair.redownloadRuntimeResources(args);
+        }
+
         // FSL must start on any computer: when this Java runtime cannot provide what FSL needs,
         // download and install the missing pieces instead of asking the user to do it manually.
         JavaRuntimeRepair.ensureRuntimeModules(args);

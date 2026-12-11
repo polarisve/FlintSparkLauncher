@@ -241,6 +241,10 @@ public record RemoteVersion(UpdateChannel channel, String version, List<String> 
         String lower = host.toLowerCase(Locale.ROOT);
         if (lower.equals("gitee.com") || lower.endsWith(".gitee.com")) return "Gitee";
         if (lower.equals("github.com") || lower.endsWith(".github.com")) return "GitHub";
+        // FSL: GitHub accelerators are still GitHub releases; show them as "GitHub" instead of the
+        // proxy host name in the settings page.
+        if (lower.endsWith("ghfast.top") || lower.endsWith("gh-proxy.com") || lower.endsWith("ghproxy.net"))
+            return "GitHub";
         return host.isEmpty() ? url : host;
     }
 
@@ -250,12 +254,12 @@ public record RemoteVersion(UpdateChannel channel, String version, List<String> 
             String version = Optional.ofNullable(response.get("version")).map(JsonElement::getAsString).orElseThrow(() -> new IOException("version is missing"));
             String jarUrl = Optional.ofNullable(response.get("jar")).map(JsonElement::getAsString).orElse(null);
             String jarHash = Optional.ofNullable(response.get("jarsha1")).map(JsonElement::getAsString).orElse(null);
-            // FSL: a sha1 that is empty, all zeros or not 40 hex chars is a placeholder left behind by an
-            // old release script. Treating it as a real checksum made every download end in
-            // ChecksumMismatchException, so such a value is downgraded to "no checksum" instead.
+            // FSL: a sha1 that is empty, all zeros or not 40 hex chars is a placeholder left behind
+            // by a release script. Quietly downgrading it to "no checksum" would let the launcher
+            // download and run an unverified jar, so the metadata of this source is rejected and the
+            // other update source (or the next check) is used instead.
             if (jarHash != null && !isUsableSha1(jarHash)) {
-                LOG.warning("Ignoring malformed jarsha1 '" + jarHash + "' from " + source);
-                jarHash = null;
+                throw new IOException("Malformed jarsha1 '" + jarHash + "' from " + source);
             }
             boolean force = Optional.ofNullable(response.get("force")).map(JsonElement::getAsBoolean).orElse(false);
             // FSL: release notes and release page are carried in the update JSON itself

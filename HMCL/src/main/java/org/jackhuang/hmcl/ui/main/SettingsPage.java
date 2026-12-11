@@ -18,6 +18,7 @@
 package org.jackhuang.hmcl.ui.main;
 
 import com.jfoenix.controls.JFXButton;
+import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
 import javafx.beans.WeakInvalidationListener;
 import javafx.geometry.Insets;
@@ -28,7 +29,10 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
+import org.jackhuang.hmcl.EntryPoint;
+import org.jackhuang.hmcl.LauncherResourceReset;
 import org.jackhuang.hmcl.Metadata;
+import org.jackhuang.hmcl.setting.SettingsManager;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -45,6 +49,7 @@ import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.i18n.SupportedLocale;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.io.IOUtils;
+import org.jackhuang.hmcl.util.versioning.VersionNumber;
 import org.tukaani.xz.XZInputStream;
 
 import java.io.IOException;
@@ -72,6 +77,8 @@ public final class SettingsPage extends ScrollPane {
 
     public SettingsPage() {
         this.setFitToWidth(true);
+        // FSL: 内容不足一屏时不再出现可下拉的空白区域，只有内容超过窗口高度才允许滚动
+        this.setFitToHeight(true);
 
         VBox rootPane = new VBox(10);
         rootPane.setPadding(new Insets(10));
@@ -82,7 +89,8 @@ public final class SettingsPage extends ScrollPane {
             VBox updateSection = new VBox(10);
 
             {
-                FslUpdateCard updateCard = new FslUpdateCard(Metadata.FULL_TITLE, SVG.UPDATE.createIcon(18));
+                // FSL: 标题只保留启动器名称，版本号在「关于」页查看，避免窄窗口下标题被裁切
+                FslUpdateCard updateCard = new FslUpdateCard(Metadata.FULL_NAME, SVG.UPDATE.createIcon(18));
 
                 // FSL: 「检查更新」只负责检查；更新动作交给右侧独立的「更新」按钮
                 Button recheckButton = Fsl.button(i18n("fsl.update.check"), SVG.REFRESH, Fsl.ButtonKind.SECONDARY);
@@ -146,8 +154,12 @@ public final class SettingsPage extends ScrollPane {
                                         ? i18n("update.latest")
                                         : i18n("fsl.update.latest_source", source),
                                 FslUpdateCard.Tone.LATEST);
+                    } else if (UpdateChecker.isCheckingUpdate()) {
+                        updateCard.setStatus(i18n("update.checking"), FslUpdateCard.Tone.NORMAL);
                     } else {
-                        updateCard.setStatus(i18n("update.latest"), FslUpdateCard.Tone.NORMAL);
+                        // FSL: no result yet. Showing "This is the latest version" here made the page
+                        // claim the launcher was up to date before any check had finished.
+                        updateCard.setStatus(i18n("fsl.update.check"), FslUpdateCard.Tone.NORMAL);
                     }
                 };
 
@@ -171,6 +183,87 @@ public final class SettingsPage extends ScrollPane {
                 autoShowCard.trailing().getChildren().add(autoShowToggle);
 
                 updateSection.getChildren().add(autoShowCard);
+            }
+
+            {
+                // FSL: 「重新下载启动器资源」排在更新区最下方。它删的不是启动器本体，而是启动器
+                // 自己装的运行资源（Java 运行时、依赖、缓存）：删完重启走的就是首次启动那条路，
+                // 由 JavaRuntimeBootstrap 按当前网络挑最快的国内镜像、分段并发把最新运行时拉回来，
+                // 几秒就完成，玩家看到的是首次启动时的那个下载窗口。
+                FslUpdateCard redownloadCard = new FslUpdateCard(
+                        i18n("fsl.update.redownload"), SVG.REFRESH.createIcon(18));
+                redownloadCard.setStatus(i18n("fsl.update.redownload.subtitle"));
+
+                Button redownloadButton = Fsl.button(i18n("fsl.update.redownload.button"),
+                        SVG.REFRESH, Fsl.ButtonKind.SECONDARY);
+                redownloadButton.setOnAction(e -> {
+                    // FSL: 要动磁盘上的运行时和缓存，先让用户确认一次，避免误触。
+                    Controllers.confirm(
+                            i18n("fsl.update.redownload.confirm"),
+                            i18n("fsl.update.redownload"),
+                            MessageType.QUESTION,
+                            () -> {
+                                redownloadButton.setDisable(true);
+                                // FSL: 修复分两步走。先向官方更新源要一份最新版本信息：
+                                // 如果官网版本确实比本地新，就下载整包重装成本体；
+                                // 否则（已是最新、或者官网连不上）只重建本地运行资源。
+                                redownloadCard.setStatus(i18n("fsl.update.redownload.fetching"),
+                                        FslUpdateCard.Tone.BUSY);
+
+                                Lang.thread(() -> {
+                                    try {
+                                        SettingsManager.savePendingChanges();
+                                    } catch (Throwable t) {
+                                        LOG.warning("Failed to save pending changes before repairing", t);
+                                    }
+
+                                    RemoteVersion latest = null;
+                                    try {
+                                        latest = UpdateChecker.fetchLatest(UpdateChannel.getChannel(),
+                                                settings().acceptPreviewUpdateProperty().get());
+                                    } catch (Throwable t) {
+                                        LOG.warning("Failed to fetch the latest launcher version, will repair local resources only", t);
+                                    }
+
+                                    // FSL: 只有官网版本严格高于本地才覆盖本体，避免更新源落后时
+                                    // 把用户拉回更旧的版本（曾出现过这种降级事故）。
+                                    if (latest != null && VersionNumber.compare(Metadata.VERSION, latest.version()) < 0) {
+                                        RemoteVersion newer = latest;
+                                        LOG.info("Repairing launcher by reinstalling " + newer.version() + " from the official source");
+                                        Platform.runLater(() -> {
+                                            redownloadCard.setStatus(i18n("fsl.update.redownload.ready", newer.version()),
+                                                    FslUpdateCard.Tone.BUSY);
+                                            UpdateHandler.redownload(newer);
+                                        });
+                                        return;
+                                    }
+
+                                    try {
+                                        Platform.runLater(() -> redownloadCard.setStatus(
+                                                i18n("fsl.update.redownload.resetting"), FslUpdateCard.Tone.BUSY));
+                                        LauncherResourceReset.resetAndRestart();
+                                    } catch (Throwable t) {
+                                        LOG.warning("Failed to reset the launcher resources", t);
+                                        Platform.runLater(() -> {
+                                            redownloadButton.setDisable(false);
+                                            redownloadCard.setStatus(i18n("fsl.update.redownload.failed",
+                                                            t.getClass().getSimpleName() + ": " + t.getLocalizedMessage()),
+                                                    FslUpdateCard.Tone.ERROR);
+                                        });
+                                        return;
+                                    }
+
+                                    // FSL: 清理脚本已拉起，本进程立刻退出，删除动作才能接管那些文件
+                                    Platform.runLater(() -> EntryPoint.exit(0));
+                                }, "FSL Launcher Repair", true);
+                            },
+                            () -> {
+                            });
+                });
+
+                redownloadCard.trailing().setPadding(new Insets(0, 16, 0, 0));
+                redownloadCard.trailing().getChildren().add(redownloadButton);
+                updateSection.getChildren().add(redownloadCard);
             }
 
             rootPane.getChildren().addAll(ComponentList.createComponentListTitle(i18n("update")), updateSection);

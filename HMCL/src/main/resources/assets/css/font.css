@@ -17,5 +17,17 @@
  */
 .root {
     /* https://github.com/HMCL-dev/HMCL/pull/3423 */
-    -fx-font-family: -fx-base-font-family;
+    /* FSL: -fx-base-font-family was never defined anywhere, so this lookup always failed and
+       every control silently fell back to the platform default. On Simplified Chinese Windows
+       that resolves to SimSun, whose small-size bitmap glyphs are what made text look blurry
+       and blocky. Pin a vector CJK family instead. */
+    -fx-font-family: "Microsoft YaHei UI";
+
+    /* FSL: sub-pixel (lcd) antialiasing is only crisp at an integer scale. The launcher scales its
+       whole scene for the UI scale / HiDPI factor, so lcd smeared colour fringes around every
+       glyph and thin CJK strokes merged into a blob. Grey-scale antialiasing keeps the strokes
+       apart at any scale and for every script; the property is inherited by all text nodes, so
+       this one declaration covers the UI, the launch card and every language pack.
+       Equivalent to -Dprism.lcdtext=false. */
+    -fx-font-smoothing-type: gray;
 }
