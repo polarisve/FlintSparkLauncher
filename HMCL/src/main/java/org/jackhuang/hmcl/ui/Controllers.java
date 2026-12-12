@@ -278,8 +278,11 @@ public final class Controllers {
 
         configureMainStage(stage);
 
-        decorator = new Decorator(getRootPage(), Controllers::configureMainStage);
+        Node rootPageNode = getRootPage();
+        org.jackhuang.hmcl.ui.fsl.FslDiag.timing("fx: root page built");
+        decorator = new Decorator(rootPageNode, Controllers::configureMainStage);
         Scene mainScene = decorator.attachStage(stage);
+        org.jackhuang.hmcl.ui.fsl.FslDiag.timing("fx: main scene attached");
         bindUpdateHints();
         // FSL: a new language applies at once, the launcher does not need to restart
         settings().languageProperty().addListener((observable, oldLocale, newLocale) -> {
@@ -296,7 +299,9 @@ public final class Controllers {
 
         Lang.thread(JavaManager::initialize, "Search Java", true);
 
+        org.jackhuang.hmcl.ui.fsl.FslDiag.timing("fx: style sheets begin");
         StyleSheets.init(mainScene);
+        org.jackhuang.hmcl.ui.fsl.FslDiag.timing("fx: style sheets done");
 
         if (!Architecture.SYSTEM_ARCH.isX86() && SettingsManager.userState().platformPromptVersionProperty().get() < 1) {
             Runnable continueAction = () -> {

@@ -148,12 +148,12 @@
 
 .announcement Text {
     -fx-fill: -monet-on-surface;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
 }
 
 .announcement .hyperlink {
     -fx-fill: -monet-primary;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
 }
 
 .rippler-container {
@@ -175,12 +175,12 @@
 }
 
 .advanced-list-item > .rippler-container > .container > .two-line-list-item > .first-line > .title {
-    -fx-font-size: 13;
+    -fx-font-size: 14px;
     -fx-text-alignment: justify;
 }
 
 .advanced-list-item > .rippler-container > .container > .two-line-list-item > HBox > .subtitle {
-    -fx-font-size: 10;
+    -fx-font-size: 10px;
     -fx-text-alignment: justify;
 }
 
@@ -202,11 +202,11 @@
 }
 
 .game-directory-list-item > .rippler-container > BorderPane > .two-line-list-item > .first-line > .title {
-    -fx-font-size: 13;
+    -fx-font-size: 14px;
 }
 
 .game-directory-list-item > .rippler-container > BorderPane > .two-line-list-item > HBox > .subtitle {
-    -fx-font-size: 10;
+    -fx-font-size: 10px;
 }
 
 .game-directory-list-item > .rippler-container > BorderPane {
@@ -228,7 +228,7 @@
 
 .notice-pane > .label {
     -fx-text-fill: -monet-on-surface;
-    -fx-font-size: 20;
+    -fx-font-size: 20px;
     -fx-wrap-text: true;
     -fx-text-alignment: CENTER;
 }
@@ -265,7 +265,7 @@
 .iconed-item .iconed-item-container {
     -fx-padding: 10 16 10 16;
     -fx-spacing: 10;
-    -fx-font-size: 14;
+    -fx-font-size: 14px;
     -fx-alignment: CENTER_LEFT;
 }
 
@@ -276,7 +276,7 @@
 .iconed-menu-item .iconed-item-container {
     -fx-padding: 8 16 8 16;
     -fx-spacing: 10;
-    -fx-font-size: 12;
+    -fx-font-size: 12px;
     -fx-alignment: CENTER_LEFT;
 }
 
@@ -299,7 +299,7 @@
 
 .two-line-list-item > .first-line > .title {
     -fx-text-fill: -monet-on-surface;
-    -fx-font-size: 15px;
+    -fx-font-size: 16px;
     -fx-padding: 0 8 0 0;
 }
 
@@ -346,7 +346,7 @@
 
 .two-line-item-second-large > HBox > .subtitle {
     -fx-text-fill: -monet-on-surface;
-    -fx-font-size: 15px;
+    -fx-font-size: 16px;
 }
 
 .terracotta-hint Text {
@@ -462,7 +462,7 @@
 .launch-pane > .jfx-button.menu-button {
     -fx-max-width: 27px;
     -fx-min-width: 27px;
-    -fx-font-size: 15px;
+    -fx-font-size: 16px;
     -fx-background-radius: 0 4px 4px 0;
 }
 
@@ -505,7 +505,7 @@
 }
 
 .tab-label {
-    -fx-font-size: 16;
+    -fx-font-size: 16px;
 }
 
 .tab-label {
@@ -513,7 +513,7 @@
 }
 
 .add-account-tab-header .tab-label {
-    -fx-font-size: 12;
+    -fx-font-size: 12px;
 }
 
 /*******************************************************************************
@@ -740,7 +740,7 @@
 
 .jfx-tool-bar-second .label {
     -fx-text-fill: -monet-on-primary-container;
-    -fx-font-size: 16;
+    -fx-font-size: 16px;
     -fx-font-weight: bold;
 }
 
@@ -767,7 +767,7 @@
 }
 
 .jfx-tool-bar-tip Text {
-    -fx-font-size: 13;
+    -fx-font-size: 14px;
     -fx-fill: -monet-on-surface;
 }
 
@@ -830,7 +830,7 @@
 
 .jfx-slider .slider-value {
     -fx-stroke: -monet-inverse-on-surface;
-    -fx-font-size: 10;
+    -fx-font-size: 10px;
 }
 
 .jfx-slider .animated-thumb {
@@ -1132,7 +1132,7 @@
     -fx-border-color: -monet-outline-variant;
     -fx-border-width: 1 0 0 0;
     -fx-padding: 10 16 10 16;
-    -fx-font-size: 12;
+    -fx-font-size: 12px;
 }
 
 .options-sublist .options-list-item {
@@ -1710,7 +1710,7 @@
 }
 
 .jfx-decorator-title {
-    -fx-font-size: 14;
+    -fx-font-size: 14px;
 }
 
 .debug-border {
@@ -1847,7 +1847,7 @@
 *******************************************************************************/
 
 .html {
-    -fx-font-size: 16;
+    -fx-font-size: 16px;
 }
 
 .html-hyperlink {
@@ -1855,15 +1855,15 @@
 }
 
 .html-h1 {
-    -fx-font-size: 22;
+    -fx-font-size: 22px;
 }
 
 .html-h2 {
-    -fx-font-size: 20;
+    -fx-font-size: 20px;
 }
 
 .html-h3 {
-    -fx-font-size: 18;
+    -fx-font-size: 18px;
 }
 
 .html-bold {
@@ -1875,7 +1875,7 @@
 }
 
 .html-code {
-    -fx-font-size: 15;
+    -fx-font-size: 16px;
 }
 
 .html .separator > .line {
@@ -1917,7 +1917,7 @@
 }
 
 .line-component:large-title .title-label {
-    -fx-font-size: 15px;
+    -fx-font-size: 16px;
 }
 
 .line-button .svg:disabled {
@@ -1938,7 +1938,7 @@
 }
 
 .line-select-button .menu-container .title-label {
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
 }
 
 .line-select-button .menu-container .title-label {
@@ -1975,13 +1975,13 @@
     -fx-background-color: -monet-surface;
     -fx-background-radius: 4;
     -fx-padding: 10;
-    -fx-font-size: 12;
+    -fx-font-size: 12px;
     -fx-text-fill: -monet-on-surface;
     -fx-line-spacing: 2;
 }
 
 .addon-changelog .html {
-    -fx-font-size: 12;
+    -fx-font-size: 12px;
 }
 
 .addon-changelog .html-h1 {
@@ -1989,7 +1989,7 @@
 }
 
 .addon-changelog .html-h2 {
-    -fx-font-size: 15;
+    -fx-font-size: 16px;
 }
 
 .addon-changelog .html-h3 {
@@ -2088,4 +2088,23 @@
 
 .date-picker-popup .title {
     -fx-text-fill: -monet-on-surface-variant;
+}
+
+/* FSL: keep glyph edges pixel-sharp.
+   A gaussian drop shadow on a text node makes JavaFX render that node into an
+   offscreen buffer, blur it with a fractional radius and composite it back. At the
+   150 % device scale this machine runs at, the blurred layer is resampled again, so
+   every letter gets a grey halo and a dense block of small text fuses into one
+   smudge. Shadows stay on panels and cards; text itself is drawn straight onto the
+   scene and therefore lands on whole device pixels. */
+.label,
+.text,
+.button,
+.toggle-button,
+.hyperlink,
+.table-cell,
+.list-cell,
+.tab-label,
+.menu-item > .label {
+    -fx-effect: null;
 }

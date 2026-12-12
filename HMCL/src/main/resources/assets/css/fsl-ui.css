@@ -57,7 +57,7 @@
 .fsl-rail-logo .label {
     -fx-text-fill: white;
     -fx-font-weight: bold;
-    -fx-font-size: 11px;
+    -fx-font-size: 12px;
 }
 
 .fsl-rail-item {
@@ -139,7 +139,7 @@
     -fx-border-radius: 8;
     -fx-padding: 0 14 0 14;
     -fx-min-height: 30;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
     -fx-font-weight: bold;
     -fx-cursor: hand;
 }
@@ -249,7 +249,7 @@
 
 .fsl-title {
     -fx-text-fill: -fsl2-text;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
     -fx-font-weight: bold;
 }
 
@@ -272,7 +272,7 @@
     -fx-border-color: rgba(94, 234, 212, 0.45);
     -fx-border-radius: 999;
     -fx-padding: 1 7 1 7;
-    -fx-font-size: 11px;
+    -fx-font-size: 12px;
     -fx-font-weight: bold;
 }
 
@@ -369,7 +369,7 @@
 
 .jfx-tool-bar .jfx-decorator-title, .jfx-tool-bar Label {
     -fx-text-fill: -fsl2-text;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
     -fx-font-weight: bold;
 }
 
@@ -532,7 +532,7 @@
 }
 
 .launch-pane > .launch-button .label {
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
 }
 
 /* ---------- Title-bar tabs ---------- */
@@ -546,7 +546,7 @@
 
 .fsl-tab .label {
     -fx-text-fill: -fsl2-muted;
-    -fx-font-size: 13px;
+    -fx-font-size: 12px;
 }
 
 .fsl-tab .svg {
@@ -633,7 +633,7 @@
 
 .fsl-page-side .class-title {
     -fx-padding: 12 10 4 10;
-    -fx-font-size: 11px;
+    -fx-font-size: 12px;
 }
 
 .fsl-page-side .class-title Text {
@@ -652,7 +652,7 @@
 
 .fsl-page-side .advanced-list-item > .rippler-container > .container > .two-line-list-item > .first-line > .title {
     -fx-text-fill: -fsl2-text;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
 }
 
 .fsl-page-side .advanced-list-item .svg {
@@ -821,7 +821,7 @@
     -fx-background-radius: 0;
     -fx-border-radius: 0;
     -fx-padding: 11 16 11 16;
-    -fx-font-size: 13;
+    -fx-font-size: 14px;
 }
 
 .options-list-item:first {
@@ -1118,7 +1118,7 @@
 
 .fsl-page-side .game-directory-list-item .two-line-list-item > .first-line > .title {
     -fx-text-fill: -fsl2-text;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
     -fx-padding: 0;
 }
 
@@ -1206,7 +1206,7 @@
 }
 
 .fsl-search-row .two-line-list-item > .first-line > .title {
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
 }
 
 /* ---------- FSL task center (PCL-style background tasks) ---------- */
@@ -1280,7 +1280,7 @@
 
 .fsl-launch-name {
     -fx-text-fill: -fsl2-text;
-    -fx-font-size: 13.5px;
+    -fx-font-size: 14px;
     -fx-font-weight: normal;
 }
 
@@ -1311,7 +1311,7 @@
 
 .fsl-update-title {
     -fx-text-fill: -fsl2-text;
-    -fx-font-size: 15px;
+    -fx-font-size: 16px;
     -fx-font-weight: bold;
 }
 
@@ -1347,7 +1347,7 @@
     -fx-border-color: rgba(167, 139, 250, 0.55);
     -fx-border-radius: 999;
     -fx-text-fill: -fsl2-primary;
-    -fx-font-size: 11px;
+    -fx-font-size: 12px;
     -fx-font-weight: bold;
     -fx-padding: 2 10 2 10;
     -fx-min-height: 22;
@@ -1361,4 +1361,23 @@
 
 .fsl-update-channel .svg {
     -fx-fill: -fsl2-primary;
+}
+
+/* FSL: keep glyph edges pixel-sharp.
+   A gaussian drop shadow on a text node makes JavaFX render that node into an
+   offscreen buffer, blur it with a fractional radius and composite it back. At the
+   150 % device scale this machine runs at, the blurred layer is resampled again, so
+   every letter gets a grey halo and a dense block of small text fuses into one
+   smudge. Shadows stay on panels and cards; text itself is drawn straight onto the
+   scene and therefore lands on whole device pixels. */
+.label,
+.text,
+.button,
+.toggle-button,
+.hyperlink,
+.table-cell,
+.list-cell,
+.tab-label,
+.menu-item > .label {
+    -fx-effect: null;
 }

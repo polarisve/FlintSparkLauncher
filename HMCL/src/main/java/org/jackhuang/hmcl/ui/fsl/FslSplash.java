@@ -44,7 +44,7 @@ public final class FslSplash {
     /// Size of the icon on screen, in logical pixels.
     private static final double SIZE = 104;
     /// The icon stays at least this long, so a fast start does not just flash it.
-    private static final Duration MIN_SHOWN = Duration.millis(600);
+    private static final Duration MIN_SHOWN = Duration.millis(200);
 
     private static @Nullable Stage stage;
     private static long shownAt;
@@ -118,7 +118,7 @@ public final class FslSplash {
                 splash.close();
                 return;
             }
-            FadeTransition fade = new FadeTransition(Duration.millis(220), splash.getScene().getRoot());
+            FadeTransition fade = new FadeTransition(Duration.millis(130), splash.getScene().getRoot());
             fade.setToValue(0);
             fade.setOnFinished(e2 -> splash.close());
             fade.play();

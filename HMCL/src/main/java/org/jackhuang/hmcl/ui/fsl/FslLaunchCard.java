@@ -65,6 +65,14 @@ public final class FslLaunchCard {
     private static final LongProperty SPEED = new SimpleLongProperty(0);
     private static final BooleanProperty FINISHED = new SimpleBooleanProperty(false);
 
+    /// Launch-card info block: the font size declared by `.fsl-launch-label` / `.fsl-launch-value`
+    /// and the smallest size the fitter in `wrap` is allowed to shrink it to.
+    private static final double INFO_FONT_SIZE = 12;
+    private static final double INFO_FONT_MIN_SIZE = 10;
+    /// Gap between a row label and its value. It is applied per row instead of as a grid column
+    /// gap, so the value of "Step" sits as close to its label as the value of "Progress" does.
+    private static final double INFO_ROW_GAP = 6;
+
     private static @Nullable TaskExecutor current;
 
     /// PCL's launch loaders (`McLaunchStart` in ModLaunch.vb), in PCL's order and with PCL's
@@ -278,7 +286,7 @@ public final class FslLaunchCard {
 
     /// The bar must be readable at 100 % even when the window shows up almost at once (a detection
     /// that fires on the first log line hands over in a few milliseconds).
-    private static final long WINDOW_READ_MIN_MILLIS = 800L;
+    private static final long WINDOW_READ_MIN_MILLIS = 300L;
 
     /// When the window wait started; only valid while [ #windowWait ] is armed.
     private static long windowWaitStartNanos;
@@ -389,7 +397,7 @@ public final class FslLaunchCard {
     /// Every step label is guaranteed to stay on screen for at least this long. Steps hand over to
     /// the next one within a few milliseconds on a warm start, so the label used to be overwritten
     /// before it could be read; the queue below replays them one at a time instead of dropping them.
-    private static final long STEP_MIN_DWELL_MILLIS = 200L;
+    private static final long STEP_MIN_DWELL_MILLIS = 70L;
 
     private static final Queue<String> STEP_QUEUE = new ArrayDeque<>();
     private static @Nullable PauseTransition stepDwell;
@@ -755,11 +763,15 @@ public final class FslLaunchCard {
         bar.getStyleClass().add("fsl-launch-progress");
         bar.setMaxWidth(Double.MAX_VALUE);
 
-        // Info grid: 4 rows x 3 columns (like PCL)
-        GridPane info = new GridPane();
-        info.setHgap(15);
-        info.setVgap(5);
-        info.setAlignment(Pos.CENTER);
+        // Info block: four independent rows (like PCL). Each row keeps its value glued to the label
+        // that precedes it, with one row-local gap, instead of aligning every value on a shared
+        // column: a grid sizes its label column from the widest label ("Progress" / "Fortschritt" /
+        // "Прогресс"), so in English and every other non-two-character language the short rows
+        // ("Step", "Login") opened a wide blank hole before their value while the Chinese card
+        // looked tight. Per-row gaps make the distance identical in every language.
+        VBox info = new VBox(5);
+        info.setAlignment(Pos.CENTER_LEFT);
+        info.setFillWidth(true);
 
         Label stepLabel = new Label(i18n("fsl.launch.step"));
         stepLabel.getStyleClass().add("fsl-launch-label");
@@ -790,19 +802,15 @@ public final class FslLaunchCard {
         SPEED.addListener((o, a, b) -> speedValue.setText(I18n.formatSpeed(b.longValue())));
         speedValue.setText(I18n.formatSpeed(0));
 
-        info.add(stepLabel, 0, 0);
-        info.add(stepValue, 1, 0);
-        info.add(methodLabel, 0, 1);
-        info.add(methodValue, 1, 1);
-        info.add(progressLabel, 0, 2);
-        info.add(progressValue, 1, 2);
-        info.add(speedLabel, 0, 3);
-        info.add(speedValue, 1, 3);
+        HBox stepRow = infoRow(stepLabel, stepValue);
+        HBox methodRow = infoRow(methodLabel, methodValue);
+        HBox progressRow = infoRow(progressLabel, progressValue);
+        HBox speedRow = infoRow(speedLabel, speedValue);
 
-        GridPane.setHalignment(stepLabel, javafx.geometry.HPos.RIGHT);
-        GridPane.setHalignment(methodLabel, javafx.geometry.HPos.RIGHT);
-        GridPane.setHalignment(progressLabel, javafx.geometry.HPos.RIGHT);
-        GridPane.setHalignment(speedLabel, javafx.geometry.HPos.RIGHT);
+        // Every row starts on the same vertical line: the labels grow from the left edge of the
+        // block, so the leftmost glyph of "Step"/"Login"/"Progress" (or of any translation, whatever
+        // its width) never moves, while each value simply follows its own label.
+        info.getChildren().addAll(stepRow, methodRow, progressRow, speedRow);
 
         // Speed row: only shown while downloading. The row itself keeps its slot on purpose:
         // hiding it would shrink the info block, and because the card is vertically centred
@@ -834,9 +842,10 @@ public final class FslLaunchCard {
         body.getColumnConstraints().add(bodyColumn);
         body.add(bar, 0, 0);
         body.add(info, 0, 1);
-        // PCL: progress bar 30 px on both sides, 12 px above, 27 px below
-        // Slightly wider than PCL's 30 px side inset, but still inside the 240 px side column.
-        GridPane.setMargin(bar, new javafx.geometry.Insets(12, 24, 27, 24));
+        // PCL: progress bar 30 px on both sides, 12 px above, 27 px below.
+        // Narrowed to a 4 px side inset so the bar hugs the card edge and every spare pixel of the
+        // 246 px column goes to the info text, which is the part that used to be truncated.
+        GridPane.setMargin(bar, new javafx.geometry.Insets(12, 4, 27, 4));
 
         // PCL: no card background, no border; content vertically centred, the cancel button
         // pinned to the bottom of the left column (35 px high, 20 px from the sides and bottom).
@@ -846,7 +855,14 @@ public final class FslLaunchCard {
         contentBox.setFillWidth(true);
         title.setMaxWidth(Region.USE_PREF_SIZE);
         name.setMaxWidth(Region.USE_PREF_SIZE);
-        info.setMaxWidth(Region.USE_PREF_SIZE);
+        // The info grid must span the whole card and keep its content glued to the left edge:
+        // it used to shrink to its preferred size and be centred, so the block was exactly as wide
+        // as its widest row. Every text change (step name, percentage, speed, any language) changed
+        // that width and moved the left edge, which is what made the three lines jump sideways.
+        info.setMaxWidth(Double.MAX_VALUE);
+        // Same 4 px inset as the progress bar: the step texts start on the bar's left edge and
+        // sit flush against the card's content box, like PCL's Chinese layout.
+        GridPane.setMargin(info, new javafx.geometry.Insets(0, 4, 0, 4));
         // PCL margins: MyLoading (0,10,0,5) / title (15,10,15,0) / name (40,5,40,0)
         VBox.setMargin(pickaxePane, new javafx.geometry.Insets(10, 0, 5, 0));
         VBox.setMargin(title, new javafx.geometry.Insets(10, 15, 0, 15));
@@ -882,6 +898,73 @@ public final class FslLaunchCard {
                 holder.widthProperty());
         bar.prefWidthProperty().bind(barWidth);
         body.maxWidthProperty().bind(barWidth);
+
+        // Nothing in the info block may be cut off, in any language. A 246 px column leaves almost
+        // no slack: German "Fortschritt" plus "Warte auf Fenster", Russian "Прогресс" plus
+        // "Ожидание окна" and English "Progress" plus "Waiting for window" all sit within a few
+        // pixels of the edge, and a dynamic step text only has to be a little longer for the row to
+        // overflow - GridPane then truncates it with an ellipsis. Measure the widest row with the
+        // text metrics of the very font in use and, only when it does not fit, shrink the whole
+        // info block by the missing ratio (10 px floor) so every word stays readable.
+        Label[] infoLabels = {stepLabel, methodLabel, progressLabel, speedLabel};
+        Label[] infoValues = {stepValue, methodValue, progressValue, speedValue};
+        double[] appliedSize = {INFO_FONT_SIZE};
+        Runnable refit = () -> {
+            // The real width of the info grid is authoritative once it has been laid out; the
+            // binding value is the fallback for the very first pass.
+            double avail = info.getWidth() > 1 ? info.getWidth() : barWidth.get() - 8;
+            if (avail < 40) {
+                return;
+            }
+            javafx.scene.text.Font base = javafx.scene.text.Font.font(
+                    stepLabel.getFont().getFamily(), INFO_FONT_SIZE);
+            double widest = 0;
+            for (int i = 0; i < infoLabels.length; i++) {
+                widest = Math.max(widest, textWidth(infoLabels[i].getText(), base)
+                        + INFO_ROW_GAP
+                        + textWidth(infoValues[i].getText(), base));
+            }
+            double size = widest > avail
+                    ? Math.max(INFO_FONT_MIN_SIZE, INFO_FONT_SIZE * avail / widest)
+                    : INFO_FONT_SIZE;
+            // Snap the result so the physical height lands on a whole number of device pixels:
+            // this 150 % display maps one logical pixel onto 1.5 device pixels, and any fractional
+            // product forces every glyph through a resampling filter, which is what smears text.
+            size = Math.round(size * 1.5) / 1.5;
+            if (Math.abs(size - appliedSize[0]) < 0.05) {
+                return;
+            }
+            appliedSize[0] = size;
+            String style = size >= INFO_FONT_SIZE - 0.05
+                    ? ""
+                    : "-fx-font-size: " + (Math.round(size * 100) / 100.0) + "px;";
+            for (Label l : infoLabels) {
+                l.setStyle(style);
+            }
+            for (Label v : infoValues) {
+                v.setStyle(style);
+            }
+        };
+        // The percentage is repainted every frame by the progress pump, so coalesce the changes
+        // instead of measuring the rows once per pulse.
+        boolean[] pending = {false};
+        Runnable schedule = () -> {
+            if (pending[0]) {
+                return;
+            }
+            pending[0] = true;
+            Platform.runLater(() -> {
+                pending[0] = false;
+                refit.run();
+            });
+        };
+        barWidth.addListener((o, a, b) -> schedule.run());
+        stepValue.textProperty().addListener((o, a, b) -> schedule.run());
+        methodValue.textProperty().addListener((o, a, b) -> schedule.run());
+        progressValue.textProperty().addListener((o, a, b) -> schedule.run());
+        speedValue.textProperty().addListener((o, a, b) -> schedule.run());
+        // The very first layout happens after the CSS is applied, so the metrics are right there.
+        Platform.runLater(refit);
 
         launchView.setVisible(false);
         launchView.setOpacity(0);
@@ -974,6 +1057,36 @@ public final class FslLaunchCard {
         });
 
         return holder;
+    }
+
+    /// One line of the launch-card info block: the label, a fixed `INFO_ROW_GAP`, then the value.
+    /// The gap is row-local on purpose: a shared grid column would size itself from the widest
+    /// label and leave a wide hole after the short ones in every language but Chinese.
+    private static HBox infoRow(Label label, Label value) {
+        label.setAlignment(Pos.CENTER_LEFT);
+        // A Label keeps its full text width instead of collapsing to an ellipsis when the row is
+        // too narrow; the fitter in `wrap` shrinks the font if a row really does not fit.
+        label.setMinWidth(Region.USE_PREF_SIZE);
+
+        value.setMinWidth(0);
+        value.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(value, Priority.ALWAYS);
+
+        HBox row = new HBox(INFO_ROW_GAP, label, value);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setFillHeight(false);
+        row.setMaxWidth(Double.MAX_VALUE);
+        return row;
+    }
+
+    /// Width of `text` in the given font, measured without a scene graph (see `refit` in `wrap`).
+    private static double textWidth(@Nullable String text, javafx.scene.text.Font font) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        javafx.scene.text.Text node = new javafx.scene.text.Text(text);
+        node.setFont(font);
+        return node.getLayoutBounds().getWidth();
     }
 
     /// A scale transform pivoting around the centre of `node`, like PCL's render transform.

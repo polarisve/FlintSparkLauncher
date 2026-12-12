@@ -293,28 +293,18 @@ public final class FslHome {
             return;
         }
 
-        DropShadow glow = new DropShadow(BlurType.GAUSSIAN, Color.rgb(110, 95, 255, 0.60), 16, 0.12, 0, 0);
-        launchPane.setEffect(glow);
+        // FSL: a blurred shadow on the card container is applied to every child, text
+        // included: the whole pane is rendered offscreen, blurred with a fractional
+        // radius and composited back, so the card's labels came out as one soft smudge.
+        // The glow is gone; the card's own border and gradient carry the styling.
+        launchPane.setEffect(null);
 
-        Timeline breathe = new Timeline(
-                new KeyFrame(Duration.ZERO, new KeyValue(glow.radiusProperty(), 14, Interpolator.EASE_BOTH)),
-                new KeyFrame(Duration.seconds(1.6), new KeyValue(glow.radiusProperty(), 32, Interpolator.EASE_BOTH)));
-        breathe.setAutoReverse(true);
-        breathe.setCycleCount(Animation.INDEFINITE);
-        launchPane.sceneProperty().addListener((obs, oldScene, newScene) -> {
-            if (newScene != null) {
-                breathe.play();
-            } else {
-                breathe.stop();
-            }
-        });
-        if (launchPane.getScene() != null) {
-            breathe.play();
-        }
+        // The old breathing glow animated the blur radius of the card's shadow, which kept the
+        // whole card (text included) inside a blurred offscreen layer for good. Removed.
 
         // Zoom only while the pointer is on one of the buttons. Listening on the whole row made it
         // grow as soon as the pointer came near (the row and its glow are larger than the buttons).
-        ScaleTransition zoom = new ScaleTransition(Duration.millis(160), launchPane);
+        ScaleTransition zoom = new ScaleTransition(Duration.millis(120), launchPane);
         zoom.setInterpolator(Interpolator.EASE_OUT);
         launchPane.setPickOnBounds(false);
         javafx.beans.InvalidationListener update = o -> {
@@ -350,17 +340,17 @@ public final class FslHome {
                 }
                 obs.removeListener(this);
 
-                FadeTransition fade = new FadeTransition(Duration.millis(520), node);
+                FadeTransition fade = new FadeTransition(Duration.millis(300), node);
                 fade.setFromValue(0);
                 fade.setToValue(1);
 
-                TranslateTransition slide = new TranslateTransition(Duration.millis(520), node);
+                TranslateTransition slide = new TranslateTransition(Duration.millis(300), node);
                 slide.setFromX(-36);
                 slide.setToX(0);
                 slide.setInterpolator(Interpolator.EASE_OUT);
 
                 ParallelTransition entrance = new ParallelTransition(fade, slide);
-                entrance.setDelay(Duration.millis(120));
+                entrance.setDelay(Duration.millis(40));
                 entrance.play();
             }
         });

@@ -92,6 +92,7 @@ public final class Launcher extends Application {
 
     @Override
     public void start(Stage primaryStage) {
+        FslDiag.timing("fx: start() entered");
         Thread.currentThread().setUncaughtExceptionHandler(CRASH_REPORTER);
 
         CookieHandler.setDefault(COOKIE_MANAGER);
@@ -114,7 +115,15 @@ public final class Launcher extends Application {
         }
 
         try {
+            // FSL: like PCL, the icon appears alone in the middle of the screen first.
+            // Shown before the settings runtime is initialized so the window appears ~200ms earlier.
+            FslDiag.timing("fx: splash show begin");
+            FslSplash.show();
+            FslDiag.timing("fx: splash show returned");
+
+            FslDiag.timing("fx: settings runtime init begin");
             initializeSettingsRuntime();
+            FslDiag.timing("fx: settings runtime init done");
 
             // https://lapcatsoftware.com/articles/app-translocation.html
             if (OperatingSystem.CURRENT_OS == OperatingSystem.MACOS
@@ -139,8 +148,7 @@ public final class Launcher extends Application {
                 showAlert(AlertType.WARNING, i18n("fatal.illegal_char"));
             }
 
-            // FSL: like PCL, the icon appears alone in the middle of the screen first
-            FslSplash.show();
+            // FSL: the icon is already on screen, shown right at the start of start()
 
             // runLater to ensure SettingsManager.init() finished initialization.
             // FSL: a short pause instead, so the splash gets painted before the window is built
@@ -150,9 +158,12 @@ public final class Launcher extends Application {
                 // Stage.show() cannot work again because JavaFX Toolkit have already shut down.
                 Platform.setImplicitExit(false);
                 try {
+                    FslDiag.timing("fx: controllers init begin");
                     Controllers.initialize(primaryStage);
+                    FslDiag.timing("fx: controllers init done");
 
                     UpdateChecker.init();
+                    FslDiag.timing("fx: update checker init done");
                 } catch (Throwable e) {
                     // Don't leave the always-on-top icon over the crash report
                     FslSplash.hide(() -> {
@@ -160,7 +171,29 @@ public final class Launcher extends Application {
                     throw e;
                 }
 
-                FslSplash.hide(primaryStage::show);
+                FslSplash.hide(() -> {
+                    FslDiag.timing("fx: main stage show begin");
+                    primaryStage.show();
+                    FslDiag.timing("fx: main stage show returned");
+
+                    // FSL: background services that the first frame does not need, so the window
+                    // appears earlier. Anything failing here must not break the launcher.
+                    Platform.runLater(() -> {
+                        FslDiag.timing("deferred: background services begin");
+                        try {
+                            // FSL: list versions installed by FSL in the official launcher too
+                            FslOfficialLauncherSync.install();
+                        } catch (Throwable e) {
+                            LOG.warning("Failed to sync with the official launcher", e);
+                        }
+                        try {
+                            AuthlibInjectorServers.init();
+                        } catch (Throwable e) {
+                            LOG.warning("Failed to initialize authlib-injector servers", e);
+                        }
+                        FslDiag.timing("deferred: background services done");
+                    });
+                });
             });
             paintSplash.play();
         } catch (Throwable e) {
@@ -174,9 +207,8 @@ public final class Launcher extends Application {
         ProxyManager.init();
         Accounts.init();
         GameDirectoryManager.init();
-        // FSL: list versions installed by FSL in the official launcher too
-        FslOfficialLauncherSync.install();
-        AuthlibInjectorServers.init();
+        // FSL: FslOfficialLauncherSync.install() and AuthlibInjectorServers.init() are not needed
+        // for the first frame, they are deferred until after the main window is shown (see start()).
         AnimationUtils.init();
 
         CacheRepository.setInstance(HMCLCacheRepository.REPOSITORY);
@@ -299,6 +331,7 @@ public final class Launcher extends Application {
     }
 
     public static void main(String[] args) {
+        FslDiag.timing("boot: main() entered");
         if (UpdateHandler.processArguments(args)) {
             LOG.shutdown();
             return;
@@ -360,6 +393,7 @@ public final class Launcher extends Application {
 
             Lang.thread(SystemInfo::initialize, "Detection System Information", true);
 
+            FslDiag.timing("boot: settings init begin");
             try {
                 SettingsManager.init();
             } catch (SambaException e) {
@@ -374,6 +408,7 @@ public final class Launcher extends Application {
             setupJavaFXVMOptions();
             setupWindowsAppUserModelID();
 
+            FslDiag.timing("boot: settings ready, launching JavaFX");
             launch(Launcher.class, args);
         } catch (Throwable e) { // Fucking JavaFX will suppress the exception and will break our crash reporter.
             CRASH_REPORTER.uncaughtException(Thread.currentThread(), e);
@@ -432,6 +467,15 @@ public final class Launcher extends Application {
     /// Sets JavaFX VM options before the toolkit starts.
     /// On Wayland, the UI scale is auto-detected when the user did not configure one explicitly.
     private static void setupJavaFXVMOptions() {
+        // FSL: render every glyph with the T2K text rasterizer instead of the platform one.
+        // It rasterizes at the raw device-pixel scale with its own hinting, so on the 150 %
+        // Windows DPI this machine uses the glyph outlines stay intact instead of being
+        // resampled by the scene scale. Purely a text-rendering switch: no layout, no font
+        // size, no style is affected, and JavaFX falls back to the native rasterizer if the
+        // property is not supported.
+        System.getProperties().putIfAbsent("prism.text", "t2k");
+        System.getProperties().putIfAbsent("prism.lcdtext", "false");
+
         if ("true".equalsIgnoreCase(System.getenv("HMCL_FORCE_GPU"))) {
             LOG.info("HMCL_FORCE_GPU: true");
             System.getProperties().putIfAbsent("prism.forceGPU", "true");

@@ -13,7 +13,7 @@
     -fsl-glass: rgba(16, 15, 30, 0.62);
     -fsl-glass-strong: rgba(13, 12, 26, 0.95);
     -fsl-glass-border: rgba(150, 140, 255, 0.16);
-    -fsl-text-dim: rgba(228, 230, 255, 0.62);
+    -fsl-text-dim: rgba(232, 234, 255, 0.80);
 }
 
 /* ---------- Window frame and sidebar ---------- */
@@ -72,7 +72,7 @@
 
 .fsl-hero-subtitle {
     -fx-text-fill: -fsl-text-dim;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
 }
 
 /* ---------- Launch button ---------- */
@@ -223,7 +223,7 @@
     -fx-background-radius: 10;
     -fx-padding: 8 16 8 14;
     -fx-text-fill: -fsl-text-dim;
-    -fx-font-size: 13px;
+    -fx-font-size: 14px;
     -fx-cursor: hand;
 }
 
@@ -277,7 +277,7 @@
 /* PCL: LabLaunchingName, 13.5 px, default weight */
 .fsl-launch-name {
     -fx-text-fill: #FFFFFF;
-    -fx-font-size: 13.5px;
+    -fx-font-size: 14px;
     -fx-font-weight: normal;
 }
 
@@ -286,13 +286,13 @@
     -fx-min-height: 4;
     -fx-max-height: 4;
     -fx-pref-height: 4;
-    -fx-background-color: rgba(150, 140, 255, 0.6);
+    -fx-background-color: rgba(70, 62, 128, 0.95);
     -fx-background-radius: 2;
     -fx-background-insets: 0;
 }
 
 .fsl-launch-progress > .track {
-    -fx-background-color: rgba(150, 140, 255, 0.6);
+    -fx-background-color: rgba(70, 62, 128, 0.95);
     -fx-background-radius: 2;
     -fx-background-insets: 0;
 }
@@ -307,11 +307,30 @@
 /* PCL: both the label and the value are 12.5 px, only the opacity differs */
 .fsl-launch-label {
     -fx-text-fill: -fsl-text-dim;
-    -fx-font-size: 12.5px;
+    -fx-font-size: 12px;
 }
 
 .fsl-launch-value {
     -fx-text-fill: #E8E8FF;
-    -fx-font-size: 12.5px;
+    -fx-font-size: 12px;
     -fx-font-weight: normal;
+}
+
+/* FSL: keep glyph edges pixel-sharp.
+   A gaussian drop shadow on a text node makes JavaFX render that node into an
+   offscreen buffer, blur it with a fractional radius and composite it back. At the
+   150 % device scale this machine runs at, the blurred layer is resampled again, so
+   every letter gets a grey halo and a dense block of small text fuses into one
+   smudge. Shadows stay on panels and cards; text itself is drawn straight onto the
+   scene and therefore lands on whole device pixels. */
+.label,
+.text,
+.button,
+.toggle-button,
+.hyperlink,
+.table-cell,
+.list-cell,
+.tab-label,
+.menu-item > .label {
+    -fx-effect: null;
 }
