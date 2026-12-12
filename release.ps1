@@ -313,21 +313,24 @@ if ($sha1 -notmatch '^[0-9a-f]{40}$' -or $sha1 -eq ('0' * 40)) {
 }
 Write-Host "jar SHA-1 = $sha1"
 
+# 2026-12-13 用户决定（方案 A 配额淘汰）：Gitee 装得下就保留全部历史版本的 jar / exe，
+# 装不下时从最老的版本开始整版清掉安装包、只留 update.json。因此 jar 首选 Gitee 直链（国内快），
+# GitHub 直链放 mirrors 兜底（海外用户 + Gitee 异常时客户端自动切换）。
+# 单版本 jar+exe 约 23 MB，1024 MB 配额约能并存放 43 个版本，超出后按最老优先淘汰。
+$githubJarUrl = "https://github.com/$repo/releases/download/$tag/FSL-$Version.jar"
 $update = [ordered]@{
     version   = $Version
-    jar       = "https://github.com/$repo/releases/download/$tag/FSL-$Version.jar"
-    mirrors   = @("https://github.com/$repo/releases/download/$tag/FSL-$Version.jar")
+    jar       = "https://gitee.com/$repo/releases/download/$tag/FSL-$Version.jar"
+    mirrors   = @($githubJarUrl)
     jarsha1   = $sha1
     force     = [bool]$Force
     changelog = ($Notes -replace '`n', "`n")
-    page      = "https://github.com/$repo/releases/tag/$tag"
+    page      = "https://gitee.com/$repo/releases/tag/$tag"
 }
-# 2026-12-12 用户决定：Gitee 只留更新索引（update.json），jar / exe / 整包全部只放 GitHub。
-# 所以 update.json 的 jar、mirrors、page 一律指向 GitHub，客户端拿到索引后直接去 GitHub 取包，
-# 不再出现「索引指向 Gitee、Gitee 却没有这个文件」的 404。
-# 整包（exe + jre-x64 + 预置 JavaFX）照常上传到 GitHub 发布页，但 update.json 不再写 bundle 字段
+# 整包（exe + jre-x64 + 预置 JavaFX）照常上传到 GitHub 发布页，但 update.json 不写 bundle 字段
 # （2026-11-28 用户决定：所有版本的 update.json 都不带整包下载链接）。
 # 启动器自更新只认 jar/mirrors/jarsha1，去掉 bundle 不影响更新。
+# 例外：Gitee 余量不足时，Gitee 侧那份 update.json 会在 Gitee 任务里被改回 GitHub 直链（见下）。
 $json = Join-Path $out "update.json"
 [IO.File]::WriteAllText($json, ($update | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
 
@@ -397,10 +400,12 @@ if (Test-Path $helpFile) { $releaseBody += "`n" + ([IO.File]::ReadAllText($helpF
 # Gitee 侧正文只保留更新说明 + 下载说明，禁止写入任何整包 / 全新安装内容
 # （用户 2026-12-12 决定：Gitee 上不再保留任何版本的整包 zip，也不再宣传整包）
 $releaseBodyNoBundle = $releaseBody
-# Gitee 本页已经不带任何附件（jar / exe / 整包都没有），必须把下载入口指到 GitHub，
-# 否则用户点进来只会看到附件为空
+# Gitee 附件配额只有 1 GB：装得下就全留，装不下时先从最老的版本开始清掉 jar / exe。
+# 所以下载说明要讲清"本页不一定有老版本的包"，同时给出 GitHub 全量入口，免得用户点到空附件页
 $releaseBodyNoBundle += "`n`n### 下载`n" +
-    "Gitee 这里只放更新索引，安装包统一从 GitHub 取：https://github.com/$repo/releases/tag/$tag"
+    "国内推荐：本页附件 FSL-$Version.jar（约 11 MB，启动器自更新用的核心包）`n" +
+    "完整安装包 / 历史版本：https://github.com/$repo/releases`n" +
+    "说明：Gitee 附件空间有限（上限 1 GB），满时会从最老的版本开始清掉安装包，老版本请到 GitHub 下载。"
 # 整包说明放最前面，只发给 GitHub：新用户第一眼要看到"解压双击就能用、不需要先装 Java"
 if ($zipPath) {
     $bundleHelp = "### 全新安装（电脑没装 Java 也能用）`n" +
@@ -413,9 +418,27 @@ if ($zipPath) {
 $jobArgs = @($repo, $tag, $Version, $out, $releaseBody, $(if ($zipName) { $zipName } else { "" }))
 
 # Gitee 用不带整包段的正文；GitHub 用完整正文（含整包说明）
+# 配额守卫参数：Gitee 免费版仓库附件总容量 1024 MB，留 8 MB 缓冲给 update.json、latest 索引这类零碎附件；
+# 空间够就不删任何老版本，装不下才从最老的版本开始整版淘汰；至少保留最新 1 个版本不动。
+$GiteeMinKeep = 1
+$GiteeQuotaMB = 1024
+$GiteeQuotaReserveMB = 8
 $giteeJobArgs = @($repo, $tag, $Version, $out, $releaseBodyNoBundle, $(if ($zipName) { $zipName } else { "" }))
-$giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken) -ScriptBlock {
-    param($repo, $tag, $Version, $out, $changelog, $zipName, $token)
+# 发版前先按配额腾空间：把本版的 jar + exe 体量告诉轮转脚本 —— 空间够就一个都不删，
+# 装不下才从最老的版本开始淘汰，删到放得下为止。
+$rotateScript = Join-Path $PSScriptRoot "gitee-rotate.ps1"
+if (-not (Test-Path $rotateScript)) { throw "缺少 $rotateScript，无法执行 Gitee 配额守卫（余量只剩几十 MB，硬传必爆配额）" }
+$needBytesMain = [int64]0
+foreach ($pkgPath in @((Join-Path $out "FSL-$Version.jar"), (Join-Path $out "FSL-$Version.exe"))) {
+    if (Test-Path $pkgPath) { $needBytesMain += (Get-Item $pkgPath).Length }
+}
+$needMBMain = [math]::Round($needBytesMain / 1MB, 2)
+$rotateOut = @(& $rotateScript -Repo $repo -NeedMB $needMBMain -MinKeep $GiteeMinKeep -QuotaMB $GiteeQuotaMB -ReserveMB $GiteeQuotaReserveMB -WorkDir $out)
+$usedLine = @($rotateOut | Where-Object { $_ -like "GITEE_USED_MB=*" }) | Select-Object -Last 1
+if (-not $usedLine) { throw "gitee-rotate.ps1 没有返回配额数据，停止发布" }
+$usedMBStart = [double](($usedLine -replace '^GITEE_USED_MB=', '').Trim())
+$giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken + @($GiteeQuotaMB, $GiteeQuotaReserveMB, $githubJarUrl, $usedMBStart)) -ScriptBlock {
+    param($repo, $tag, $Version, $out, $changelog, $zipName, $token, $quotaMB, $reserveMB, $githubJarUrl, $usedMBStart)
     $ErrorActionPreference = "Stop"
     function Read-Json($f) { $j = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json; Remove-Item $f; $j }
     $api = "https://gitee.com/api/v5/repos/$repo"
@@ -427,10 +450,45 @@ $giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken) 
     Remove-Item $bodyFile
     $rel = Read-Json $resp
     if (-not $rel.id) { throw "Gitee 创建发布失败：$($rel.message)（版本 $tag 可能已经发过了）" }
-    # Gitee 只发 update.json：jar / exe / 整包一律只放 GitHub（配额 1GB，且用户要求双端只留 GitHub 的安装包）
-    $assets = @("update.json")
+    # ---- 配额守卫：老版本清理由 gitee-rotate.ps1 在发版前完成（同一份逻辑可独立跑、支持 -DryRun）----
+    # 这里只按清理后的余量，决定本版要不要把 jar / exe 也放到 Gitee
+    $usedBytes = [int64]([double]$usedMBStart * 1MB)
+
+    # ---- 本版：配额够就 Gitee 也放 jar / exe，不够就只放索引并降级为 GitHub 直链 ----
+    $upFile = Join-Path $out "update.json"
+    $needBytes = [int64]0
+    foreach ($p in @((Join-Path $out "FSL-$Version.jar"), (Join-Path $out "FSL-$Version.exe"))) {
+        if (Test-Path $p) { $needBytes += (Get-Item $p).Length }
+    }
+    $freeMB = [math]::Round(($quotaMB * 1MB - $usedBytes) / 1MB, 2)
+    "Gitee 清理后已用 {0:N2} MB、余量 {1:N2} MB，本版安装包需 {2:N2} MB" -f ($usedBytes / 1MB), $freeMB, ($needBytes / 1MB)
+    $pkgAssets = @()
+    if (($usedBytes + $needBytes) -le (($quotaMB - $reserveMB) * 1MB)) {
+        $pkgAssets = @(@("FSL-$Version.jar", "FSL-$Version.exe") | Where-Object { Test-Path (Join-Path $out $_) })
+    }
+    else {
+        # 余量不够：本版只发索引，而且索引要指向 GitHub，不能让客户端去 Gitee 拿一个不存在的包
+        $oldUp = Get-Content $upFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $degraded = [ordered]@{
+            version   = $Version
+            jar       = $githubJarUrl
+            mirrors   = @($githubJarUrl)
+            jarsha1   = [string]$oldUp.jarsha1
+            force     = [bool]$oldUp.force
+            changelog = [string]$oldUp.changelog
+            page      = "https://gitee.com/$repo/releases/tag/$tag"
+        }
+        # 另存一份降级版：不能覆盖 $out\update.json，GitHub 任务正在并发上传同一个文件
+        $upFile = Join-Path $out "gitee-degraded-update.json"
+        [IO.File]::WriteAllText($upFile, ($degraded | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+        "警告：Gitee 余量不足（剩 $freeMB MB，需 {0:N2} MB），本版安装包只放 GitHub，Gitee 索引已降级为 GitHub 直链" -f ($needBytes / 1MB)
+    }
+    # 上传清单：附件名 → 本地文件（降级时 update.json 指向降级版，其余情况就是标准版）
+    $uploadMap = [ordered]@{ "update.json" = $upFile }
+    foreach ($n in $pkgAssets) { $uploadMap[$n] = Join-Path $out $n }
+    $assets = @($uploadMap.Keys)
     foreach ($name in $assets) {
-        $file = Join-Path $out $name
+        $file = $uploadMap[$name]
         curl.exe -s -m 1800 -o $resp -X POST -F "access_token=$token" -F "file=@$file" "$api/releases/$($rel.id)/attach_files"
         $asset = Read-Json $resp
         if ($asset.name -ne $name) { throw "Gitee 上传 $name 失败：$($asset.message)" }
@@ -444,7 +502,7 @@ $giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken) 
     foreach ($need in $assets) {
         if ($have -notcontains $need) { throw "Gitee 附件回读缺失：$need（现有：$($have -join ', ')）" }
     }
-    "Gitee 附件核对通过：$($have -join ', ')（安装包只在 GitHub）"
+    "Gitee 附件核对通过：$($have -join ', ')（滚动保留：Gitee 只留最近几版的安装包，更早版本走 GitHub）"
     "Gitee 发布完成：https://gitee.com/$repo/releases/tag/$tag"
 }
 
