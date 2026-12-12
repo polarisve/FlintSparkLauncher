@@ -315,13 +315,16 @@ Write-Host "jar SHA-1 = $sha1"
 
 $update = [ordered]@{
     version   = $Version
-    jar       = "https://gitee.com/$repo/releases/download/$tag/FSL-$Version.jar"
+    jar       = "https://github.com/$repo/releases/download/$tag/FSL-$Version.jar"
     mirrors   = @("https://github.com/$repo/releases/download/$tag/FSL-$Version.jar")
     jarsha1   = $sha1
     force     = [bool]$Force
     changelog = ($Notes -replace '`n', "`n")
-    page      = "https://gitee.com/$repo/releases/tag/$tag"
+    page      = "https://github.com/$repo/releases/tag/$tag"
 }
+# 2026-12-12 用户决定：Gitee 只留更新索引（update.json），jar / exe / 整包全部只放 GitHub。
+# 所以 update.json 的 jar、mirrors、page 一律指向 GitHub，客户端拿到索引后直接去 GitHub 取包，
+# 不再出现「索引指向 Gitee、Gitee 却没有这个文件」的 404。
 # 整包（exe + jre-x64 + 预置 JavaFX）照常上传到 GitHub 发布页，但 update.json 不再写 bundle 字段
 # （2026-11-28 用户决定：所有版本的 update.json 都不带整包下载链接）。
 # 启动器自更新只认 jar/mirrors/jarsha1，去掉 bundle 不影响更新。
@@ -391,7 +394,14 @@ if ($githubProxy) {
 $helpFile = Join-Path $root "release-download-help.md"
 $releaseBody = $update.changelog
 if (Test-Path $helpFile) { $releaseBody += "`n" + ([IO.File]::ReadAllText($helpFile, [Text.Encoding]::UTF8) -replace '\{version\}', $Version) }
-# 整包说明放最前面：新用户第一眼要看到"解压双击就能用、不需要先装 Java"
+# Gitee 侧正文只保留更新说明 + 下载说明，禁止写入任何整包 / 全新安装内容
+# （用户 2026-12-12 决定：Gitee 上不再保留任何版本的整包 zip，也不再宣传整包）
+$releaseBodyNoBundle = $releaseBody
+# Gitee 本页已经不带任何附件（jar / exe / 整包都没有），必须把下载入口指到 GitHub，
+# 否则用户点进来只会看到附件为空
+$releaseBodyNoBundle += "`n`n### 下载`n" +
+    "Gitee 这里只放更新索引，安装包统一从 GitHub 取：https://github.com/$repo/releases/tag/$tag"
+# 整包说明放最前面，只发给 GitHub：新用户第一眼要看到"解压双击就能用、不需要先装 Java"
 if ($zipPath) {
     $bundleHelp = "### 全新安装（电脑没装 Java 也能用）`n" +
         "1. 下载 FSL-$Version-win-x64.zip`n" +
@@ -402,7 +412,9 @@ if ($zipPath) {
 }
 $jobArgs = @($repo, $tag, $Version, $out, $releaseBody, $(if ($zipName) { $zipName } else { "" }))
 
-$giteeJob = Start-Job -Name "Gitee" -ArgumentList ($jobArgs + $giteeToken) -ScriptBlock {
+# Gitee 用不带整包段的正文；GitHub 用完整正文（含整包说明）
+$giteeJobArgs = @($repo, $tag, $Version, $out, $releaseBodyNoBundle, $(if ($zipName) { $zipName } else { "" }))
+$giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken) -ScriptBlock {
     param($repo, $tag, $Version, $out, $changelog, $zipName, $token)
     $ErrorActionPreference = "Stop"
     function Read-Json($f) { $j = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json; Remove-Item $f; $j }
@@ -415,8 +427,8 @@ $giteeJob = Start-Job -Name "Gitee" -ArgumentList ($jobArgs + $giteeToken) -Scri
     Remove-Item $bodyFile
     $rel = Read-Json $resp
     if (-not $rel.id) { throw "Gitee 创建发布失败：$($rel.message)（版本 $tag 可能已经发过了）" }
-    $assets = @("FSL-$Version.jar", "update.json", "FSL-$Version.exe")
-    # Gitee 不传整包 zip：附件配额只有 1GB，整包只发 GitHub
+    # Gitee 只发 update.json：jar / exe / 整包一律只放 GitHub（配额 1GB，且用户要求双端只留 GitHub 的安装包）
+    $assets = @("update.json")
     foreach ($name in $assets) {
         $file = Join-Path $out $name
         curl.exe -s -m 1800 -o $resp -X POST -F "access_token=$token" -F "file=@$file" "$api/releases/$($rel.id)/attach_files"
@@ -424,6 +436,15 @@ $giteeJob = Start-Job -Name "Gitee" -ArgumentList ($jobArgs + $giteeToken) -Scri
         if ($asset.name -ne $name) { throw "Gitee 上传 $name 失败：$($asset.message)" }
         "Gitee 已上传 $name"
     }
+    # 发布后回读附件清单：缺件立刻报错，不再出现 v2.0.32 那种「发完了但 jar/exe 静默没传」的情况
+    $checkFile = Join-Path $out "gitee-check.json"
+    curl.exe -s -m 60 -o $checkFile "$api/releases/$($rel.id)/attach_files?access_token=$token&per_page=100"
+    $have = @((Get-Content $checkFile -Raw -Encoding UTF8 | ConvertFrom-Json) | ForEach-Object { $_.name })
+    Remove-Item $checkFile -Force
+    foreach ($need in $assets) {
+        if ($have -notcontains $need) { throw "Gitee 附件回读缺失：$need（现有：$($have -join ', ')）" }
+    }
+    "Gitee 附件核对通过：$($have -join ', ')（安装包只在 GitHub）"
     "Gitee 发布完成：https://gitee.com/$repo/releases/tag/$tag"
 }
 
@@ -470,3 +491,52 @@ foreach ($job in @($giteeJob, $githubJob)) {
 # 两边都发成功才算发完；有一边失败要修好补发
 if ($failed) { throw "没有发完：$($failed -join '、') 失败，两边都成功才算发布完成" }
 Write-Host "两边都发布完成"
+
+# Gitee 不支持 releases/download/latest/ 这类别名（任何文件都 404），但客户端首选检查源用的就是
+# Gitee 的 latest/update.json。这里维护一个 tag=latest 的发布，只放 update.json，每次发版覆盖它，
+# 让客户端的首选源不再 404；不涉及任何下载包，与「Gitee 不放整包」的规矩不冲突。
+function Sync-GiteeLatestIndex {
+    param($repo, $token, $out)
+    $api = "https://gitee.com/api/v5/repos/$repo"
+    $tmp = Join-Path $out "gitee-latest.json"
+    curl.exe -s -m 60 -o $tmp "$api/releases?access_token=$token&per_page=100"
+    $list = Get-Content $tmp -Raw -Encoding UTF8 | ConvertFrom-Json
+    Remove-Item $tmp -Force
+    $idx = @($list | Where-Object { $_.tag_name -eq "latest" }) | Select-Object -First 1
+    if (-not $idx) {
+        $bodyFile = Join-Path $out "gitee-latest-body.json"
+        $body = [ordered]@{
+            access_token     = $token
+            tag_name         = "latest"
+            target_commitish = "main"
+            name             = "更新索引（非发布版本，请勿下载）"
+            body             = "此条目只存放 update.json 更新索引，供启动器检查更新使用，不提供任何下载包。下载请到 GitHub 发布页：https://github.com/polarisve/FlintSparkLauncher/releases"
+            # 标成预发布，免得在 Gitee 的正式版列表里被当成最新版本点进去
+            prerelease       = $true
+        }
+        [IO.File]::WriteAllText($bodyFile, ($body | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+        curl.exe -s -m 60 -o $tmp -X POST -H "Content-Type: application/json;charset=UTF-8" --data-binary "@$bodyFile" "$api/releases"
+        Remove-Item $bodyFile -Force
+        $idx = Get-Content $tmp -Raw -Encoding UTF8 | ConvertFrom-Json
+        Remove-Item $tmp -Force
+        if (-not $idx.id) { throw "创建 latest 更新索引发布失败：$($idx.message)" }
+    }
+    else {
+        # 同名附件不能重复上传，先删旧的 update.json
+        $f = Join-Path $out "gitee-latest-assets.json"
+        curl.exe -s -m 60 -o $f "$api/releases/$($idx.id)/attach_files?access_token=$token"
+        $oldFiles = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
+        Remove-Item $f -Force
+        foreach ($a in @($oldFiles | Where-Object { $_.name -eq "update.json" })) {
+            curl.exe -s -m 60 -o NUL -X DELETE "$api/releases/$($idx.id)/attach_files/$($a.id)?access_token=$token"
+        }
+    }
+    curl.exe -s -m 120 -o $tmp -X POST -F "access_token=$token" -F "file=@$(Join-Path $out 'update.json')" "$api/releases/$($idx.id)/attach_files"
+    $up = Get-Content $tmp -Raw -Encoding UTF8 | ConvertFrom-Json
+    Remove-Item $tmp -Force
+    if ($up.name -ne "update.json") { throw "latest 更新索引上传失败：$($up.message)" }
+    "Gitee latest 更新索引已指向 $Version"
+}
+
+Sync-GiteeLatestIndex -repo $repo -token $giteeToken -out $out
+Write-Host "Gitee latest 更新索引已同步：https://gitee.com/$repo/releases/download/latest/update.json"
