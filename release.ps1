@@ -204,7 +204,14 @@ function New-ReleaseBundle {
     New-Item -ItemType Directory -Force $StageDir | Out-Null
 
     Copy-Item $ExeSource (Join-Path $StageDir $ExeName) -Force
-    Copy-Item (Join-Path $ReleaseDir $script:JreDirName) (Join-Path $StageDir $script:JreDirName) -Recurse -Force
+    # 目标目录残留时 Copy-Item 会把运行时套成 jre-x64\jre-x64，导致整包缺 bin\javaw.exe，
+    # 先删目标再复制，复制后立即校验，避免把坏包传上去
+    $jreTarget = Join-Path $StageDir $script:JreDirName
+    if (Test-Path $jreTarget) { Remove-Item $jreTarget -Recurse -Force }
+    Copy-Item (Join-Path $ReleaseDir $script:JreDirName) $jreTarget -Recurse -Force
+    if (-not (Test-Path (Join-Path $jreTarget "bin\javaw.exe"))) {
+        throw "运行时复制异常：$jreTarget\bin\javaw.exe 缺失（多半是 $StageDir 有残留，清空后重试）"
+    }
     # 只带预置 JavaFX：.fsl 下还有 config\accounts.json、logs、state 等运行时数据，
     # 整个目录复制会把账号/日志打进公开发布包，这里按白名单精确拷贝
     $depSource = Join-Path $ReleaseDir ".fsl\dependencies\windows-x86_64\openjfx"
