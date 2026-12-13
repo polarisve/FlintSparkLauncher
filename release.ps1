@@ -92,6 +92,14 @@ function Resolve-BuildJdk {
     if ($env:JAVA_HOME) { $cands += $env:JAVA_HOME }
     $javaCmd = Get-Command java.exe -ErrorAction SilentlyContinue
     if ($javaCmd) { $cands += (Split-Path (Split-Path $javaCmd.Source -Parent) -Parent) }
+    # JAVA_HOME / PATH 指向已卸载的 JDK 时（覆盖安装新版 JDK 后很常见），兜底扫常见安装目录，
+    # 按目录名里的版本号从高到低挑，避免每次发版都要手动指定 -JdkHome。
+    foreach ($base in @("C:\Program Files\Java", "C:\Program Files\Microsoft", "C:\Program Files\Eclipse Adoptium", "C:\Program Files\Zulu", "C:\Program Files\Amazon Corretto")) {
+        if (-not (Test-Path $base)) { continue }
+        $found = Get-ChildItem $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'jdk' }
+        $found = $found | Sort-Object -Property @{ Expression = { $v = [regex]::Match($_.Name, '\d+(\.\d+)+').Value; if ($v) { [version]$v } else { [version]'0.0' } }; Descending = $true }
+        foreach ($d in $found) { $cands += $d.FullName }
+    }
     foreach ($c in $cands) {
         if (-not $c) { continue }
         $c = $c.TrimEnd('\')
@@ -259,6 +267,19 @@ $buildLogDir = Join-Path $root "HMCL\build"
 New-Item -ItemType Directory -Force $buildLogDir | Out-Null
 $buildOut = Join-Path $buildLogDir "release-build.log"
 $buildErr = Join-Path $buildLogDir "release-build.err.log"
+# gradlew 会硬校验 JAVA_HOME，指向已删除的 JDK 时直接报 "JAVA_HOME is set to an invalid directory"
+# 然后整条发版流程中断，所以编译前先自愈：当前值不可用就换成 Resolve-BuildJdk 探测到的 JDK。
+if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) {
+    $staleJdk = $env:JAVA_HOME
+    try {
+        $env:JAVA_HOME = Resolve-BuildJdk -Explicit $JdkHome
+        Write-Host ("JAVA_HOME 指向的 JDK 不可用（{0}），本次编译改用 {1}" -f $staleJdk, $env:JAVA_HOME)
+    }
+    catch {
+        Write-Host ("JAVA_HOME 指向的 JDK 不可用（{0}），且未能自动找到带 jmods 的可用 JDK" -f $staleJdk)
+        throw
+    }
+}
 $build = Start-Process -FilePath (Join-Path $root "gradlew.bat") `
     -ArgumentList "--no-daemon", ":HMCL:makeExecutables" `
     -NoNewWindow -Wait -PassThru `
@@ -596,7 +617,9 @@ function Sync-GiteeLatestIndex {
             curl.exe -s -m 60 -o NUL -X DELETE "$api/releases/$($idx.id)/attach_files/$($a.id)?access_token=$token"
         }
     }
-    curl.exe -s -m 120 -o $tmp -X POST -F "access_token=$token" -F "file=@$(Join-Path $out 'update.json')" "$api/releases/$($idx.id)/attach_files"
+    # $out 路径含空格，@ 引用要加引号；再用 filename= 固定附件名，避免被本地文件名带歪
+    $idxUpArg = 'file=@' + '"' + (Join-Path $out 'update.json') + '";filename=update.json'
+    curl.exe -s -m 120 -o $tmp -X POST -F "access_token=$token" -F $idxUpArg "$api/releases/$($idx.id)/attach_files"
     $up = Get-Content $tmp -Raw -Encoding UTF8 | ConvertFrom-Json
     Remove-Item $tmp -Force
     if ($up.name -ne "update.json") { throw "latest 更新索引上传失败：$($up.message)" }

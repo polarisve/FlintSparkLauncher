@@ -166,17 +166,40 @@ else {
         $dl = Join-Path $WorkDir "old-update.json"
         $rw = Join-Path $WorkDir "new-update.json"
         try {
-            curl.exe -s -m 60 -o $dl $uj.browser_download_url
-            $old = Get-Content $dl -Raw -Encoding UTF8 | ConvertFrom-Json
+            # Gitee 的 releases/download 地址会 302 跳到 attach_files/<id>/download，
+            # 不跟随跳转就会把 HTML 重定向页当成 update.json 读进来，ConvertFrom-Json 报
+            # "Invalid JSON primitive: ."（v1.0 就是这么失败的），所以必须加 -L。
+            $dlCode = (curl.exe -s -L -m 60 -o $dl -w "%{http_code}" $uj.browser_download_url).Trim()
+            if ($dlCode -notmatch '^2\d\d$') {
+                Write-Host ("警告：{0} 的 update.json 下载失败（HTTP {1}），跳过改写，客户端会先试失效的 Gitee 链接再切 mirrors" -f $v.Tag, $dlCode)
+                continue
+            }
+            $rawJson = Get-Content $dl -Raw -Encoding UTF8
+            if (-not $rawJson -or $rawJson.TrimStart() -notmatch '^\{') {
+                $head = ($rawJson -replace '\s+', ' ')
+                if ($head.Length -gt 60) { $head = $head.Substring(0, 60) }
+                Write-Host ("警告：{0} 的 update.json 内容不是 JSON（{1} 字节，开头：{2}），跳过改写" -f $v.Tag, $rawJson.Length, $head)
+                continue
+            }
+            $old = $rawJson | ConvertFrom-Json
             $ov = [string]$old.version
-            if (-not $ov) { continue }
+            if (-not $ov) {
+                Write-Host ("警告：{0} 的 update.json 缺少 version 字段，跳过改写" -f $v.Tag)
+                continue
+            }
             $ghJar = "https://github.com/$Repo/releases/download/v$ov/FSL-$ov.jar"
             $old.jar = $ghJar
             $old.mirrors = @($ghJar)
             $old.page = "https://gitee.com/$Repo/releases/tag/v$ov"
-            [IO.File]::WriteAllText($rw, ($old | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+            # ConvertTo-Json 会把单元素数组序列化成字符串，客户端拿到的 mirrors 就不是数组了，改回数组形态
+            $newJson = $old | ConvertTo-Json -Depth 6
+            $newJson = [regex]::Replace($newJson, '("mirrors"\s*:\s*)"[^"]*"', ('${1}["' + $ghJar + '"]'))
+            [IO.File]::WriteAllText($rw, $newJson, (New-Object Text.UTF8Encoding($false)))
             $delCode = (curl.exe -s -m 60 -o NUL -w "%{http_code}" -X DELETE "$api/releases/$($v.Id)/attach_files/$($uj.id)?access_token=$Token").Trim()
-            $upCode = (curl.exe -s -m 120 -o NUL -w "%{http_code}" -X POST -F "access_token=$Token" -F "file=@$rw" "$api/releases/$($v.Id)/attach_files").Trim()
+            # 本地临时文件叫 new-update.json，直接 file=@ 上传会让附件变成这个名字，
+            # 下次淘汰就再也找不到 update.json，所以必须用 filename= 强制回落原名
+            $upArg = 'file=@' + '"' + $rw + '";filename=update.json'
+            $upCode = (curl.exe -s -m 120 -o NUL -w "%{http_code}" -X POST -F "access_token=$Token" -F $upArg "$api/releases/$($v.Id)/attach_files").Trim()
             if ($delCode -eq "204" -and $upCode -match '^(200|201)$') {
                 $rewrittenCount++
                 Write-Host ("已把 {0} 的 update.json 改回 GitHub 直链" -f $v.Tag)
