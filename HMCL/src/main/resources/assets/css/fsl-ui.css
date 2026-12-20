@@ -4,39 +4,24 @@
  * so the new shell and components can be built without touching legacy pages.
  *
  * Palette (all text/control pairs checked against WCAG contrast):
- *   bg #14111D, rail #1D1929, card #2F2843, border #5A4D80,
- *   text #F3F0FF, muted #B8AEDB, primary #A78BFA (hover #B9A2FF, on-primary #160F2B),
- *   mint #5EEAD4, danger #FB7185.
+ *   bg -fsl2-bg, rail -fsl2-rail, card -fsl2-card, border -fsl2-border,
+ *   text -fsl2-text, muted -fsl2-muted-dim, primary -fsl-ember (hover -fsl-ember-hover, on-primary -monet-on-primary),
+ *   mint -fsl2-mint, danger -fsl2-danger.
  */
 
-.root {
-    -fsl2-bg: #14111D;
-    -fsl2-rail: #1D1929;
-    -fsl2-card: #2F2843;
-    -fsl2-card-hover: #372F4E;
-    -fsl2-card-line: #3C3358;
-    -fsl2-border: #5A4D80;
-    -fsl2-text: #F3F0FF;
-    -fsl2-muted: #B8AEDB;
-    -fsl2-primary: #A78BFA;
-    -fsl2-primary-hover: #B9A2FF;
-    -fsl2-primary-press: #9575F2;
-    -fsl2-on-primary: #160F2B;
-    -fsl2-mint: #5EEAD4;
-    -fsl2-danger: #FB7185;
-}
+
 
 /* ---------- Shell ---------- */
 .fsl-shell {
     -fx-background-color:
-            radial-gradient(center 88% -12%, radius 55%, rgba(167, 139, 250, 0.20), transparent),
-            radial-gradient(center 8% 112%, radius 45%, rgba(94, 234, 212, 0.07), transparent),
+            radial-gradient(center 88% -12%, radius 55%, -monet-primary-transparent-20, transparent),
+            radial-gradient(center 8% 112%, radius 45%, -monet-tertiary-transparent-07, transparent),
             -fsl2-bg;
 }
 
 .fsl-rail {
     -fx-background-color: -fsl2-rail;
-    -fx-border-color: transparent #2A2440 transparent transparent;
+    -fx-border-color: transparent -fsl2-surface-mid transparent transparent;
     -fx-border-width: 0 1 0 0;
     -fx-padding: 10 0 10 0;
     -fx-spacing: 4;
@@ -46,7 +31,7 @@
 }
 
 .fsl-rail-logo {
-    -fx-background-color: linear-gradient(to bottom right, #A78BFA, #6D5DF5);
+    -fx-background-color: linear-gradient(to bottom right, -fsl-ember, -fsl-ember-alt2);
     -fx-background-radius: 9;
     -fx-min-width: 32;
     -fx-min-height: 32;
@@ -77,16 +62,16 @@
 }
 
 .fsl-rail-item .label {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
     -fx-font-size: 10px;
 }
 
 .fsl-rail-item:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.08);
+    -fx-background-color: -monet-primary-transparent-08;
 }
 
 .fsl-rail-item:selected {
-    -fx-background-color: rgba(167, 139, 250, 0.16);
+    -fx-background-color: -monet-primary-transparent-16;
 }
 
 .fsl-rail-item:selected .svg {
@@ -130,7 +115,7 @@
 
 .fsl-search:focused {
     -fx-border-color: -fsl2-primary;
-    -fx-effect: dropshadow(gaussian, rgba(167, 139, 250, 0.35), 8, 0.2, 0, 0);
+    -fx-effect: dropshadow(gaussian, -monet-primary-transparent-35, 8, 0.2, 0, 0);
 }
 
 /* ---------- Buttons ---------- */
@@ -147,7 +132,7 @@
 .fsl-btn-primary {
     -fx-background-color: -fsl2-primary;
     -fx-text-fill: -fsl2-on-primary;
-    -fx-effect: dropshadow(gaussian, rgba(167, 139, 250, 0.30), 10, 0.1, 0, 2);
+    -fx-effect: dropshadow(gaussian, -monet-primary-transparent-30, 10, 0.1, 0, 2);
 }
 
 .fsl-btn-primary:hover {
@@ -169,28 +154,28 @@
 }
 
 .fsl-btn-secondary:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.10);
+    -fx-background-color: -monet-primary-transparent-10;
     -fx-border-color: -fsl2-primary;
 }
 
 .fsl-btn-ghost {
     -fx-background-color: transparent;
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
 }
 
 .fsl-btn-ghost:hover {
     -fx-text-fill: -fsl2-text;
-    -fx-background-color: rgba(167, 139, 250, 0.08);
+    -fx-background-color: -monet-primary-transparent-08;
 }
 
 .fsl-btn-danger {
     -fx-background-color: transparent;
-    -fx-border-color: rgba(251, 113, 133, 0.55);
+    -fx-border-color: -monet-error-transparent-55;
     -fx-text-fill: -fsl2-danger;
 }
 
 .fsl-btn-danger:hover {
-    -fx-background-color: rgba(251, 113, 133, 0.12);
+    -fx-background-color: -monet-error-transparent-12;
 }
 
 .fsl-btn-large {
@@ -207,8 +192,8 @@
 
 /* 主按钮禁用时（如设置页未检测到新版本的"更新"按钮）彻底失去高亮，静默为灰态 */
 .fsl-btn-primary:disabled {
-    -fx-background-color: rgba(90, 77, 128, 0.40);
-    -fx-text-fill: -fsl2-muted;
+    -fx-background-color: -monet-outline-transparent-40;
+    -fx-text-fill: -fsl2-text;
     -fx-effect: none;
 }
 
@@ -244,7 +229,7 @@
 }
 
 .fsl-card-hero {
-    -fx-background-color: linear-gradient(to bottom right, #2F2843, #241F35);
+    -fx-background-color: linear-gradient(to bottom right, -fsl2-card, -fsl2-hero-end);
 }
 
 .fsl-title {
@@ -264,12 +249,12 @@
 }
 
 .fsl-muted {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
 }
 
 .fsl-chip {
     -fx-text-fill: -fsl2-mint;
-    -fx-border-color: rgba(94, 234, 212, 0.45);
+    -fx-border-color: -monet-tertiary-transparent-45;
     -fx-border-radius: 999;
     -fx-padding: 1 7 1 7;
     -fx-font-size: 12px;
@@ -316,43 +301,7 @@
 /* ---------- Global restyle of legacy pages ----------
  * Remap the theme color roles to the FSL palette, so every page that still uses the
  * upstream components picks up the new look without being rewritten. */
-.root {
-    -monet-primary: #A78BFA;
-    -monet-on-primary: #160F2B;
-    -monet-primary-container: #3B2F63;
-    -monet-on-primary-container: #EDE6FF;
-    -monet-secondary-container: #352C52;
-    -monet-on-secondary-container: #F3F0FF;
-    -monet-tertiary: #5EEAD4;
-    -monet-surface: #14111D;
-    -monet-surface-tint: #A78BFA;
-    -monet-surface-bright: #3A3252;
-    -monet-surface-variant: #2F2843;
-    -monet-surface-container-lowest: #100D18;
-    -monet-surface-container-low: #1D1929;
-    -monet-surface-container: #221D31;
-    -monet-surface-container-high: #2F2843;
-    -monet-surface-container-highest: #372F4E;
-    -monet-on-surface: #F3F0FF;
-    -monet-on-surface-variant: #B8AEDB;
-    -monet-outline: #5A4D80;
-    -monet-outline-variant: #3C3358;
-    -monet-error: #FB7185;
-    -monet-error-container: #4A1D2A;
-    -monet-on-error-container: #FFE4E8;
-    -monet-inverse-surface: #F3F0FF;
-    -monet-inverse-on-surface: #1D1929;
-    -monet-inverse-primary: #6D5DF5;
-    -monet-primary-transparent-50: rgba(167, 139, 250, 0.5);
-    -monet-primary-transparent-80: rgba(167, 139, 250, 0.8);
-    -monet-secondary-container-transparent-50: rgba(53, 44, 82, 0.5);
-    -monet-secondary-container-transparent-80: rgba(53, 44, 82, 0.8);
-    -monet-surface-transparent-50: rgba(20, 17, 29, 0.5);
-    -monet-surface-transparent-80: rgba(20, 17, 29, 0.8);
-    -monet-surface-container-low-transparent-80: rgba(29, 25, 41, 0.8);
-    -monet-on-surface-variant-transparent-38: rgba(184, 174, 219, 0.38);
-    -monet-inverse-surface-transparent-80: rgba(243, 240, 255, 0.8);
-}
+
 
 /* Title bar: blends into the window, clear back/close buttons */
 .jfx-tool-bar, .jfx-tool-bar.background {
@@ -363,7 +312,7 @@
  * fades out to the right. Declared after .jfx-tool-bar so it wins over the transparent background. */
 .jfx-tool-bar.fsl-titlebar {
     -fx-background-color:
-            linear-gradient(to right, rgba(139, 92, 246, 0.22) 0%, rgba(124, 108, 240, 0.10) 35%, rgba(124, 108, 240, 0.03) 70%, transparent 100%),
+            linear-gradient(to right, -monet-primary-transparent-22 0%, -monet-primary-transparent-10 35%, -monet-primary-transparent-03 70%, transparent 100%),
             linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 0%, transparent 100%);
 }
 
@@ -378,7 +327,7 @@
 }
 
 .jfx-tool-bar .jfx-decorator-button:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.14);
+    -fx-background-color: -monet-primary-transparent-14;
 }
 
 /* Cards and list rows used across pages */
@@ -398,7 +347,7 @@
 }
 
 .subtitle-label {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
 }
 
 /* Buttons: solid purple for the main action, outline for the rest */
@@ -460,24 +409,24 @@
 
 .jfx-toggle-button {
     -jfx-toggle-color: -fsl2-primary;
-    -jfx-toggle-line-color: rgba(167, 139, 250, 0.45);
+    -jfx-toggle-line-color: -monet-primary-transparent-45;
     -jfx-untoggle-color: -fsl2-muted;
     -jfx-untoggle-line-color: -fsl2-border;
 }
 
 /* Scrollbars: slim, low-contrast until hovered */
 .scroll-bar .thumb {
-    -fx-background-color: rgba(167, 139, 250, 0.28);
+    -fx-background-color: -monet-primary-transparent-28;
     -fx-background-radius: 99;
 }
 
 .scroll-bar .thumb:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.55);
+    -fx-background-color: -monet-primary-transparent-55;
 }
 
 /* Sub-navigation lists inside pages (settings, download, instance) */
 .advanced-list-item:selected > .rippler-container > .container {
-    -fx-background-color: rgba(167, 139, 250, 0.16);
+    -fx-background-color: -monet-primary-transparent-16;
     -fx-border-color: transparent transparent transparent -fsl2-primary;
 }
 
@@ -492,8 +441,8 @@
 
 /* Background and divider live on the holder so they stay while the side column fades out during launch. */
 .fsl-home-side-frame {
-    -fx-background-color: rgba(29, 25, 41, 0.86);
-    -fx-border-color: transparent #2A2440 transparent transparent;
+    -fx-background-color: -monet-surface-container-low-transparent-86;
+    -fx-border-color: transparent -fsl2-surface-mid transparent transparent;
     -fx-border-width: 0 1 0 0;
 }
 
@@ -516,7 +465,7 @@
     -fx-min-width: 168px;
     -fx-background-radius: 8 0 0 8;
     /* FSL: clear divider between "start game" and the small triangle */
-    -fx-border-color: transparent rgba(22, 15, 43, 0.75) transparent transparent;
+    -fx-border-color: transparent -monet-on-primary-transparent-75 transparent transparent;
     -fx-border-width: 0 2 0 0;
 }
 
@@ -545,7 +494,7 @@
 }
 
 .fsl-tab .label {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
     -fx-font-size: 12px;
 }
 
@@ -583,7 +532,7 @@
 }
 
 .fsl-account-card:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.08);
+    -fx-background-color: -monet-primary-transparent-08;
 }
 
 .fsl-instance-line {
@@ -621,8 +570,8 @@
  * Same frame as the home side panel: a darker left column with category labels,
  * rounded list items, and a purple highlight for the selected item. */
 .fsl-page-side {
-    -fx-background-color: rgba(29, 25, 41, 0.86);
-    -fx-border-color: transparent #2A2440 transparent transparent;
+    -fx-background-color: -monet-surface-container-low-transparent-86;
+    -fx-border-color: transparent -fsl2-surface-mid transparent transparent;
     -fx-border-width: 0 1 0 0;
 }
 
@@ -660,7 +609,7 @@
 }
 
 .fsl-page-side .advanced-list-item:hover > .rippler-container > .container {
-    -fx-background-color: rgba(167, 139, 250, 0.08);
+    -fx-background-color: -monet-primary-transparent-08;
 }
 
 .fsl-page-side .advanced-list-item:selected > .rippler-container > .container {
@@ -685,23 +634,23 @@
  * White text so the version names stand out; applies to every version listed there. */
 .popup-menu-content .advanced-list-item .two-line-list-item > .first-line > .title,
 .popup-menu-content .advanced-list-item:selected > .rippler-container > .container > .two-line-list-item > .first-line > .title {
-    -fx-text-fill: #FFFFFF;
+    -fx-text-fill: -fsl2-text-bright;
 }
 
 .popup-menu-content .advanced-list-item .two-line-list-item > HBox > .subtitle,
 .popup-menu-content .advanced-list-item:selected > .rippler-container > .container > .two-line-list-item > HBox > .subtitle {
-    -fx-text-fill: #FFFFFF;
+    -fx-text-fill: -fsl2-text-bright;
 }
 
 .popup-menu-content .advanced-list-item .two-line-list-item > .second-line > .subtitle Text {
-    -fx-fill: #FFFFFF;
+    -fx-fill: -fsl2-text-bright;
 }
 
 /* The version popup gets a visible purple frame */
 .fsl-version-popup .jfx-popup-container {
-    -fx-background-color: #2E2645;
+    -fx-background-color: -fsl2-surface-high;
     -fx-background-radius: 10;
-    -fx-border-color: rgba(167, 139, 250, 0.75);
+    -fx-border-color: -monet-primary-transparent-75;
     -fx-border-radius: 10;
     -fx-border-width: 1;
 }
@@ -727,7 +676,7 @@
  * instead of the upstream radio dot. */
 .card-list {
     -fx-padding: 14 16 14 16;
-    -fx-spacing: 10;
+    -fx-spacing: 8;
 }
 
 .fsl-account-item {
@@ -736,7 +685,7 @@
     -fx-border-color: -fsl2-card-line;
     -fx-border-radius: 14;
     -fx-border-width: 1;
-    -fx-padding: 10 12 10 12;
+    -fx-padding: 8 12 8 0;
 }
 
 .fsl-account-item:hover {
@@ -745,12 +694,20 @@
 }
 
 .fsl-account-row:selected .fsl-account-item {
-    -fx-background-color: linear-gradient(to right, rgba(167, 139, 250, 0.20), -fsl2-card 70%);
+    -fx-background-color: linear-gradient(to right, -monet-primary-transparent-20, -fsl2-card 70%);
     -fx-border-color: -fsl2-primary;
 }
 
 .fsl-account-avatar {
     -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+/* FSL: the current account is marked by a plain radio dot in front of the row, matching
+   the upstream launcher's layout but tinted with the launcher theme colour */
+.jfx-radio-button.fsl-account-radio {
+    -jfx-selected-color: -fsl2-primary;
+    -jfx-unselected-color: -fsl2-muted;
     -fx-padding: 0;
 }
 
@@ -761,7 +718,7 @@
 }
 
 .fsl-account-item .two-line-list-item .subtitle {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
     -fx-font-size: 12px;
 }
 
@@ -779,7 +736,7 @@
 }
 
 .toggle-icon4:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.14);
+    -fx-background-color: -monet-primary-transparent-14;
 }
 
 .toggle-icon4:hover .svg {
@@ -791,11 +748,11 @@
 }
 
 .fsl-account-actions .toggle-icon4:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.18);
+    -fx-background-color: -monet-primary-transparent-18;
 }
 
 .toggle-icon4.fsl-icon-danger:hover {
-    -fx-background-color: rgba(251, 113, 133, 0.16);
+    -fx-background-color: -monet-error-transparent-16;
 }
 
 .toggle-icon4.fsl-icon-danger:hover .svg {
@@ -839,15 +796,15 @@
 }
 
 .options-list-item:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.06);
+    -fx-background-color: -monet-primary-transparent-06;
 }
 
 .options-sublist, .options-sublist .options-list-item, .options-sublist-wrapper > .container {
-    -fx-background-color: rgba(20, 17, 29, 0.45);
+    -fx-background-color: -monet-surface-transparent-45;
 }
 
 .options-sublist .options-list-item:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.06);
+    -fx-background-color: -monet-primary-transparent-06;
 }
 
 .options-list-item .label {
@@ -855,7 +812,7 @@
 }
 
 .options-list-item .label.subtitle, .options-list-item .subtitle-label {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
 }
 
 .options-sublist-wrapper .expand-icon .svg {
@@ -913,20 +870,20 @@
 }
 
 .dialog-cancel:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.10);
+    -fx-background-color: -monet-primary-transparent-10;
 }
 
 /* Delete / dangerous dialog buttons get a red frame like "Cancel" gets a purple one */
 .dialog-error {
     -fx-text-fill: -fsl2-danger;
-    -fx-border-color: rgba(251, 113, 133, 0.75);
+    -fx-border-color: -monet-error-transparent-75;
     -fx-border-radius: 10;
     -fx-background-radius: 10;
     -fx-padding: 7 16 7 16;
 }
 
 .dialog-error:hover {
-    -fx-background-color: rgba(251, 113, 133, 0.12);
+    -fx-background-color: -monet-error-transparent-12;
 }
 
 /* Login method tabs in the add-account dialog */
@@ -951,14 +908,14 @@
 .fsl-addon-card:hover,
 .card:hover,
 .md-list-cell:hover {
-    -fx-background-color: #453A64;
+    -fx-background-color: -fsl2-line-stronger-alt;
     -fx-border-color: -fsl2-primary;
     -fx-effect: null;
 }
 
 .fsl-account-card:hover,
 .fsl-page-side .advanced-list-item:hover > .rippler-container > .container {
-    -fx-background-color: rgba(167, 139, 250, 0.16);
+    -fx-background-color: -monet-primary-transparent-16;
     -fx-border-color: -fsl2-primary;
 }
 
@@ -969,7 +926,7 @@
 
 /* Rows inside a settings card: light purple, outline drawn inside so the card edge stays clean */
 .options-list-item:hover, .options-sublist .options-list-item:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.14);
+    -fx-background-color: -monet-primary-transparent-14;
 }
 
 /* ---------- Always-on purple frame (FSL) ----------
@@ -979,8 +936,8 @@
 .fsl-account-card,
 .fsl-instance-line,
 .fsl-account-item {
-    -fx-background-color: #2E2645;
-    -fx-border-color: rgba(167, 139, 250, 0.55);
+    -fx-background-color: -fsl2-surface-high;
+    -fx-border-color: -monet-primary-transparent-55;
     -fx-border-width: 1;
     -fx-effect: null;
 }
@@ -989,20 +946,20 @@
 .fsl-account-card:hover,
 .fsl-instance-line:hover,
 .fsl-account-item:hover {
-    -fx-background-color: #3E3460;
-    -fx-border-color: #C4B1FF;
-    -fx-effect: dropshadow(gaussian, rgba(167, 139, 250, 0.30), 12, 0.1, 0, 0);
+    -fx-background-color: -fsl2-line-strong;
+    -fx-border-color: -fsl-ember-soft;
+    -fx-effect: dropshadow(gaussian, -monet-primary-transparent-30, 12, 0.1, 0, 0);
 }
 
 /* Account in use: a bit stronger than the others */
 .fsl-account-row:selected .fsl-account-item {
-    -fx-background-color: #382E58;
+    -fx-background-color: -fsl2-surface-highest;
     -fx-border-color: -fsl2-primary;
 }
 
 .fsl-account-row:selected .fsl-account-item:hover {
-    -fx-background-color: #44396A;
-    -fx-border-color: #C4B1FF;
+    -fx-background-color: -fsl2-line-stronger;
+    -fx-border-color: -fsl-ember-soft;
 }
 
 /* ---------- Selected item keeps its purple on hover ----------
@@ -1065,18 +1022,18 @@
 /* Cards that are themselves a choice (modpack source buttons, mod results) still light up */
 .jfx-button.card:hover,
 .fsl-addon-card:hover {
-    -fx-background-color: #3E3460;
-    -fx-border-color: #C4B1FF;
+    -fx-background-color: -fsl2-line-strong;
+    -fx-border-color: -fsl-ember-soft;
 }
 
 /* The header row of an expandable settings group is itself an option: it still lights up */
 .options-sublist-header:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.14);
+    -fx-background-color: -monet-primary-transparent-14;
 }
 
 /* Options inside an expanded settings group are real choices: keep their hover */
 .options-sublist .options-list-item:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.14);
+    -fx-background-color: -monet-primary-transparent-14;
 }
 
 .options-sublist .options-list-item.no-padding:hover {
@@ -1100,7 +1057,7 @@
 }
 
 .fsl-page-side .game-directory-list-item:hover > .rippler-container > BorderPane {
-    -fx-background-color: rgba(167, 139, 250, 0.16);
+    -fx-background-color: -monet-primary-transparent-16;
 }
 
 .fsl-page-side .game-directory-list-item:selected > .rippler-container > BorderPane {
@@ -1123,7 +1080,7 @@
 }
 
 .fsl-page-side .game-directory-list-item .two-line-list-item > HBox > .subtitle {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
     -fx-font-size: 10px;
 }
 
@@ -1137,7 +1094,7 @@
 }
 
 .fsl-page-side .game-directory-list-item:selected .two-line-list-item > HBox > .subtitle {
-    -fx-text-fill: rgba(22, 15, 43, 0.75);
+    -fx-text-fill: -monet-on-primary-transparent-75;
 }
 
 .fsl-page-side .game-directory-list-item:selected .svg {
@@ -1150,7 +1107,7 @@
 }
 
 .fsl-page-side .game-directory-list-item .toggle-icon4:hover {
-    -fx-background-color: rgba(22, 15, 43, 0.18);
+    -fx-background-color: -monet-on-primary-transparent-18;
 }
 
 /* ---------- Global search box ----------
@@ -1171,7 +1128,7 @@
 }
 
 .fsl-search-button:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.16);
+    -fx-background-color: -monet-primary-transparent-16;
 }
 
 .fsl-search-button:hover .svg {
@@ -1202,7 +1159,7 @@
 }
 
 .fsl-search-row:hover, .fsl-search-row:focused {
-    -fx-background-color: rgba(167, 139, 250, 0.16);
+    -fx-background-color: -monet-primary-transparent-16;
 }
 
 .fsl-search-row .two-line-list-item > .first-line > .title {
@@ -1211,36 +1168,36 @@
 
 /* ---------- FSL task center (PCL-style background tasks) ---------- */
 .fsl-task-button-face {
-    -fx-fill: #A78BFA;
+    -fx-fill: -fsl-ember;
     -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.45), 12, 0.2, 0, 3);
 }
 
 .fsl-task-button:hover .fsl-task-button-face {
-    -fx-fill: #C4B1FF;
+    -fx-fill: -fsl-ember-soft;
 }
 
 .fsl-task-button:pressed .fsl-task-button-face {
-    -fx-fill: #8B6FE8;
+    -fx-fill: -fsl-ember-alt;
 }
 
 .fsl-task-button-icon {
-    -fx-fill: #14111D;
+    -fx-fill: -fsl2-bg;
 }
 
 .fsl-task-button-track {
     -fx-fill: transparent;
-    -fx-stroke: rgba(20, 17, 29, 0.85);
+    -fx-stroke: -monet-surface-transparent-85;
     -fx-stroke-width: 4;
 }
 
 .fsl-task-button-ring {
     -fx-fill: transparent;
-    -fx-stroke: #5EEAD4;
+    -fx-stroke: -fsl2-mint;
     -fx-stroke-width: 4;
 }
 
 .fsl-task-button-badge {
-    -fx-background-color: #FB7185;
+    -fx-background-color: -fsl2-danger;
     -fx-background-radius: 99;
     -fx-text-fill: white;
     -fx-font-size: 10px;
@@ -1301,7 +1258,7 @@
 }
 
 .fsl-update-icon {
-    -fx-background-color: linear-gradient(to bottom right, #A78BFA, #6D5DF5);
+    -fx-background-color: linear-gradient(to bottom right, -fsl-ember, -fsl-ember-alt2);
     -fx-background-radius: 11;
 }
 
@@ -1316,7 +1273,7 @@
 }
 
 .fsl-update-status {
-    -fx-text-fill: -fsl2-muted;
+    -fx-text-fill: -fsl2-text;
     -fx-font-size: 12px;
 }
 
@@ -1344,7 +1301,7 @@
 .fsl-update-channel {
     -fx-background-color: transparent;
     -fx-background-radius: 999;
-    -fx-border-color: rgba(167, 139, 250, 0.55);
+    -fx-border-color: -monet-primary-transparent-55;
     -fx-border-radius: 999;
     -fx-text-fill: -fsl2-primary;
     -fx-font-size: 12px;
@@ -1355,7 +1312,7 @@
 }
 
 .fsl-update-channel:hover {
-    -fx-background-color: rgba(167, 139, 250, 0.14);
+    -fx-background-color: -monet-primary-transparent-14;
     -fx-border-color: -fsl2-primary;
 }
 
@@ -1380,4 +1337,24 @@
 .tab-label,
 .menu-item > .label {
     -fx-effect: null;
+}
+
+/* FSL: 微软登录对话框内所有文字统一纯白，避免继承 variant 灰紫色 */
+.microsoft-login-dialog .label,
+.microsoft-login-dialog .text,
+.microsoft-login-dialog .button,
+.microsoft-login-dialog .subtitle-label,
+.microsoft-login-dialog .title-label,
+.microsoft-login-dialog .header-label {
+    -fx-text-fill: -fsl2-text;
+}
+
+/* FSL: 对话框内的可点击链接保持主题紫色，与纯白正文区分开 */
+.microsoft-login-dialog .hyperlink {
+    -fx-text-fill: -monet-primary;
+    -fx-underline: false;
+}
+
+.microsoft-login-dialog .hyperlink:hover {
+    -fx-underline: true;
 }

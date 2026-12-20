@@ -560,6 +560,9 @@ public sealed abstract class GameSettings extends ObservableSetting {
     public static final String PROPERTY_LAUNCHER_VISIBILITY = "launcherVisibility";
 
     /// Launcher behavior after the game starts.
+    ///
+    /// A fresh profile defaults to [#LauncherVisibility.KEEP], so the launcher stays visible once the game is
+    /// running. Profiles that already stored a value on disk keep that stored value and are never rewritten.
     @SerializedName(PROPERTY_LAUNCHER_VISIBILITY)
     private final InheritableProperty<LauncherVisibility> launcherVisibility = newInheritableProperty(PROPERTY_LAUNCHER_VISIBILITY, LauncherVisibility.KEEP);
 

@@ -41,6 +41,7 @@ import org.jackhuang.hmcl.setting.*;
 import org.jackhuang.hmcl.task.AsyncTaskExecutor;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.ui.Controllers;
+import org.jackhuang.hmcl.ui.account.FslMicrosoftLoginWindow;
 import org.jackhuang.hmcl.ui.fsl.FslDiag;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.animation.AnimationUtils;
@@ -89,6 +90,15 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 /// The main JavaFX application entry point.
 public final class Launcher extends Application {
     public static final CookieManager COOKIE_MANAGER = new CookieManager();
+
+    /// FSL: how long the warm up of `javafx.web` waits after the first frame of the main window.
+    /// Patching the module in right away took the JavaFX thread away from the window just as it
+    /// appeared, which made the whole launcher feel slow on start-up.
+    private static final Duration JAVAFX_WEB_WARM_UP_DELAY = Duration.seconds(2.5);
+
+    /// FSL: keeps the delayed warm-up animation referenced, so that the running animation is not
+    /// collected before it fires.
+    private static PauseTransition deferredWarmUp;
 
     @Override
     public void start(Stage primaryStage) {
@@ -191,6 +201,24 @@ public final class Launcher extends Application {
                         } catch (Throwable e) {
                             LOG.warning("Failed to initialize authlib-injector servers", e);
                         }
+                        // FSL: load `javafx.web` and WebKit in the background, so that picking the
+                        // embedded Microsoft login opens its window immediately instead of waiting
+                        // through a prepare step of several seconds.
+                        // FSL: it starts a few seconds after the first frame rather than right
+                        // away, so that patching the module in cannot compete with the window
+                        // that just appeared.
+                        // The lambda body only touches the login window class once `javafx.web`
+                        // is loaded, referring to it here directly would fail class loading
+                        PauseTransition warmUpDelay = new PauseTransition(JAVAFX_WEB_WARM_UP_DELAY);
+                        warmUpDelay.setOnFinished(ignored -> {
+                            try {
+                                FslWebComponent.warmUp(() -> FslMicrosoftLoginWindow.warmKit());
+                            } catch (Throwable e) {
+                                LOG.warning("Failed to preload the embedded Microsoft login", e);
+                            }
+                        });
+                        deferredWarmUp = warmUpDelay;
+                        warmUpDelay.play();
                         FslDiag.timing("deferred: background services done");
                     });
                 });

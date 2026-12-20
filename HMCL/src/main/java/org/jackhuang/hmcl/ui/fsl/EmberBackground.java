@@ -18,6 +18,7 @@
 package org.jackhuang.hmcl.ui.fsl;
 
 import javafx.animation.AnimationTimer;
+import javafx.beans.InvalidationListener;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.layout.Pane;
@@ -26,8 +27,13 @@ import javafx.scene.paint.CycleMethod;
 import javafx.scene.paint.LinearGradient;
 import javafx.scene.paint.RadialGradient;
 import javafx.scene.paint.Stop;
+import org.jackhuang.hmcl.setting.LauncherSettings;
+import org.jackhuang.hmcl.setting.SettingsManager;
+import org.jackhuang.hmcl.theme.LauncherBackground;
+import org.jackhuang.hmcl.theme.Themes;
 import org.jackhuang.hmcl.ui.animation.AnimationUtils;
 import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
 
 /// Animated backdrop for FSL: a dark night-blue gradient with a slowly breathing violet-blue glow.
 ///
@@ -61,6 +67,38 @@ public final class EmberBackground extends Pane {
                 timer.stop();
             }
         });
+
+        // FSL: an explicitly chosen background picture/paint would otherwise stay invisible on the
+        // home page, because this layer paints an opaque gradient on top of it. Blend the gradient
+        // over such a background instead of hiding it.
+        InvalidationListener backgroundListener = observable -> updateBlendWithThemeBackground();
+        Themes.backgroundProperty().addListener(backgroundListener);
+        Themes.windowTransparentProperty().addListener(backgroundListener);
+        SettingsManager.settings().getThemeAppearanceOverrides().addListener(backgroundListener);
+        updateBlendWithThemeBackground();
+    }
+
+    /// Lets a user-selected launcher background show through the gradient, and keeps the glass look
+    /// while the window itself is made transparent.
+    ///
+    /// The gradient stays at full strength for the default look; it becomes translucent once the
+    /// user picked a background in the appearance settings (otherwise the picture would be covered
+    /// by this layer) or when window transparency is enabled (otherwise the desktop behind the
+    /// window would never show through, making that switch look broken).
+    private void updateBlendWithThemeBackground() {
+        @Nullable LauncherBackground background = Themes.backgroundProperty().get();
+        boolean userBackground = SettingsManager.settings().getThemeAppearanceOverrides()
+                        .contains(LauncherSettings.THEME_APPEARANCE_BACKGROUND)
+                && background != null
+                && background.opacity() >= 0.001;
+        double opacity = 1.0;
+        if (userBackground) {
+            opacity = 0.55;
+        }
+        if (Themes.windowTransparentProperty().get()) {
+            opacity = Math.min(opacity, 0.62);
+        }
+        setOpacity(opacity);
     }
 
     @Override
@@ -84,26 +122,34 @@ public final class EmberBackground extends Pane {
         }
         GraphicsContext g = canvas.getGraphicsContext2D();
 
-        // Base: deep night-blue vertical gradient
+        // Base: the deep violet gradient of the launcher backdrop. The steps are fixed rather than
+        // derived from the accent, so the shell keeps its identity whatever theme colour is picked.
         g.setFill(new LinearGradient(0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.web("#0C0B18")),
-                new Stop(0.65, Color.web("#121027")),
-                new Stop(1, Color.web("#1A1640"))));
+                new Stop(0, FslPalette.BACKDROP_TOP),
+                new Stop(0.65, FslPalette.BACKDROP_MIDDLE),
+                new Stop(1, FslPalette.BACKDROP_BOTTOM)));
         g.fillRect(0, 0, w, h);
 
-        // Breathing violet glow rising from the bottom-right, where the launch button sits
+        // Breathing glow rising from the bottom-right, where the launch button sits. It is tinted by
+        // the theme colour seed, so a custom accent lights up the backdrop instead of leaving a
+        // violet halo behind non-violet controls. The default seed keeps the original violet-blue.
+        Color glow = Themes.getColorScheme().getPrimaryColorSeed();
+        if (glow == null) {
+            glow = Color.web("#6F62F5");
+        }
         double pulse = 0.5 + 0.5 * Math.sin(time * 0.8);
         g.setFill(new RadialGradient(0, 0, w * 0.78, h * 1.05, Math.max(w, h) * (0.55 + 0.05 * pulse),
                 false, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.rgb(120, 100, 255, 0.30 + 0.10 * pulse)),
-                new Stop(0.45, Color.rgb(60, 90, 230, 0.12)),
+                new Stop(0, glow.deriveColor(0, 1.05, 1.05, 0.30 + 0.10 * pulse)),
+                new Stop(0.45, glow.deriveColor(0, 0.9, 0.72, 0.12)),
                 new Stop(1, Color.TRANSPARENT)));
         g.fillRect(0, 0, w, h);
 
-        // Soft cyan counter-light top-left keeps the dark from looking flat
+        // Soft counter-light top-left keeps the dark from looking flat. It is a fixed cool blue, the
+        // one the violet backdrop was designed with, so it never fights with the theme colour.
         g.setFill(new RadialGradient(0, 0, w * 0.1, -h * 0.1, Math.max(w, h) * 0.6,
                 false, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.rgb(80, 180, 255, 0.08)),
+                new Stop(0, Color.rgb(80, 180, 255).deriveColor(0, 1, 1, 0.08)),
                 new Stop(1, Color.TRANSPARENT)));
         g.fillRect(0, 0, w, h);
     }

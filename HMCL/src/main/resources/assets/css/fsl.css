@@ -5,20 +5,80 @@
  * Colors come from the -monet-* variables, so a custom theme color in settings still works.
  */
 
-/* ---------- Palette helpers ---------- */
+
+/* ---------- Palette ---------- */
+/* Base palette: the exact violet values of the shipped 2.0.33 build. Only the primary family is
+   bound to -monet-primary so a custom accent colour still drives buttons, check boxes, sliders,
+   progress bars, selections and hyperlinks; every other token is pinned to its historical value
+   so the overall look does not drift. */
 .root {
-    -fsl-ember: #7B6CFF;
-    -fsl-ember-deep: #4361E8;
-    -fsl-ember-light: #A99BFF;
+    /* --- primary family: follows the accent colour picked in settings --- */
+    -fsl-ember: -monet-primary;
+    -fsl-ember-alt: -monet-primary;
+    -fsl-ember-alt2: -monet-primary;
+    -fsl-ember-deep: derive(-monet-primary, -22%);
+    -fsl-ember-light: derive(-monet-primary, 12%);
+    -fsl-ember-hover: derive(-monet-primary, 12%);
+    -fsl-ember-press: derive(-monet-primary, -12%);
+    -fsl-ember-soft: derive(-monet-primary, 22%);
+    -fsl-on-primary: -monet-on-primary;
+    -fsl2-primary: -monet-primary;
+    -fsl2-primary-hover: -fsl-ember-hover;
+    -fsl2-primary-press: -fsl-ember-press;
+    -fsl2-on-primary: -monet-on-primary;
+    -fsl2-primary-container: -monet-primary-container;
+    -fsl2-on-primary-container: -monet-on-primary-container;
+
+    /* --- neutral violet base: frozen historical values --- */
+    -fsl2-bg: #14111D;
+    -fsl2-deepest: #0D0C1A;
+    -fsl2-surface-lowest: #100D18;
+    -fsl2-rail: #1D1929;
+    -fsl2-surface-container: #221D31;
+    -fsl2-surface-mid: #2A2440;
+    -fsl2-surface-high: #2E2645;
+    -fsl2-surface-highest: #382E58;
+    -fsl2-surface-bright: #3A3252;
+    -fsl2-card: #2F2843;
+    -fsl2-card-hover: #372F4E;
+    -fsl2-hero-end: #241F35;
+    -fsl2-card-line: #3C3358;
+    -fsl2-line-strong: #3E3460;
+    -fsl2-line-stronger: #44396A;
+    -fsl2-line-stronger-alt: #453A64;
+    -fsl2-border: #5A4D80;
+    -fsl2-text: #F3F0FF;
+    -fsl2-text-bright: #FFFFFF;
+    -fsl2-text-soft: #E8E8FF;
+    -fsl2-text-soft-2: #F2F2FF;
+    -fsl2-muted: #F3F0FF;
+    -fsl2-muted-dim: #B8AEDB;
+    -fsl2-mint: #5EEAD4;
+    -fsl2-danger: #FB7185;
+    -fsl2-error-container: #4A1D2A;
+    -fsl2-on-error-container: #FFE4E8;
+    -fsl2-secondary-container: #352C52;
+    -fsl2-track: rgba(70, 62, 128, 0.95);
+    -fsl2-card-translucent: rgba(22, 20, 42, 0.72);
+    -fsl2-card-hover-translucent: rgba(40, 34, 84, 0.85);
+    -fsl2-veil: rgba(10, 9, 22, 0.70);
+    -fsl2-glow: rgba(26, 22, 64, 0.55);
+    -fsl2-glow-deep: rgba(20, 16, 80, 0.35);
+
+    /* --- glass layers: frozen historical values --- */
     -fsl-glass: rgba(16, 15, 30, 0.62);
     -fsl-glass-strong: rgba(13, 12, 26, 0.95);
-    -fsl-glass-border: rgba(150, 140, 255, 0.16);
+    -fsl-glass-soft: rgba(16, 15, 30, 0.72);
+    -fsl-glass-border: -monet-primary-transparent-16;
     -fsl-text-dim: rgba(232, 234, 255, 0.80);
 }
 
+/* ---------- Palette helpers ---------- */
+
+
 /* ---------- Window frame and sidebar ---------- */
 .jfx-decorator {
-    -fx-decorator-color: #0D0C1A;
+    -fx-decorator-color: -fsl2-deepest;
 }
 
 .gray-background {
@@ -38,11 +98,11 @@
 }
 
 .advanced-list-item:hover > .rippler-container > .container {
-    -fx-background-color: rgba(140, 125, 255, 0.10);
+    -fx-background-color: -monet-primary-transparent-10;
 }
 
 .advanced-list-item:selected > .rippler-container > .container {
-    -fx-background-color: linear-gradient(to right, rgba(123, 108, 255, 0.32), rgba(123, 108, 255, 0.06));
+    -fx-background-color: linear-gradient(to right, -monet-primary-transparent-32, -monet-primary-transparent-06);
     -fx-border-color: transparent transparent transparent -fsl-ember;
     -fx-border-width: 0 0 0 3;
     -fx-border-radius: 10;
@@ -64,7 +124,7 @@
 }
 
 .fsl-hero-title {
-    -fx-text-fill: #F2F2FF;
+    -fx-text-fill: -fsl2-text-soft-2;
     -fx-font-size: 34px;
     -fx-font-weight: bold;
     -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 12, 0.2, 0, 2);
@@ -93,7 +153,7 @@
     -fx-max-width: 204px;
     -fx-min-width: 204px;
     -fx-background-radius: 14px 0 0 14px;
-    -fx-border-color: transparent rgba(20, 16, 80, 0.35) transparent transparent;
+    -fx-border-color: transparent -fsl2-glow-deep transparent transparent;
     -fx-border-width: 0 1px 0 0;
 }
 
@@ -104,16 +164,16 @@
 }
 
 .launch-pane > .jfx-button > StackPane > .jfx-rippler {
-    -jfx-rippler-fill: #FFFFFF;
+    -jfx-rippler-fill: -fsl2-text-bright;
 }
 
 .launch-pane > .launch-button .label {
-    -fx-text-fill: #FFFFFF;
+    -fx-text-fill: -fsl2-text-bright;
     -fx-font-weight: bold;
 }
 
 .launch-pane .svg {
-    -fx-fill: #FFFFFF;
+    -fx-fill: -fsl2-text-bright;
 }
 
 /* ---------- Cards, lists and dialogs: dark glass ---------- */
@@ -131,7 +191,7 @@
 .jfx-button.dialog-accept,
 .jfx-button.raised {
     -fx-background-color: linear-gradient(to bottom right, -fsl-ember-light, -fsl-ember-deep);
-    -fx-text-fill: #FFFFFF;
+    -fx-text-fill: -fsl2-text-bright;
     -fx-background-radius: 10;
 }
 
@@ -143,38 +203,38 @@
 
 .jfx-toggle-button {
     -jfx-toggle-color: -fsl-ember;
-    -jfx-toggle-line-color: rgba(123, 108, 255, 0.45);
+    -jfx-toggle-line-color: -monet-primary-transparent-45;
 }
 
 /* ---------- Scrollbars ---------- */
 .scroll-bar .thumb {
-    -fx-background-color: rgba(150, 140, 255, 0.28);
+    -fx-background-color: -monet-primary-transparent-28;
     -fx-background-radius: 8;
 }
 
 .scroll-bar .thumb:hover {
-    -fx-background-color: rgba(150, 140, 255, 0.5);
+    -fx-background-color: -monet-primary-transparent-50;
 }
 
 /* ---------- Download / mod search ---------- */
 .fsl-search-card {
-    -fx-background-color: linear-gradient(to bottom right, rgba(123, 108, 255, 0.16), rgba(16, 15, 30, 0.72));
+    -fx-background-color: linear-gradient(to bottom right, -monet-primary-transparent-16, -fsl-glass-soft);
     -fx-background-radius: 16;
     -fx-border-radius: 16;
     -fx-padding: 16;
 }
 
 .fsl-addon-card {
-    -fx-background-color: rgba(22, 20, 42, 0.72);
+    -fx-background-color: -fsl2-card-translucent;
     -fx-background-radius: 14;
     -fx-border-color: -fsl-glass-border;
     -fx-border-radius: 14;
 }
 
 .fsl-addon-card:hover {
-    -fx-background-color: rgba(40, 34, 84, 0.85);
-    -fx-border-color: rgba(150, 140, 255, 0.45);
-    -fx-effect: dropshadow(gaussian, rgba(110, 95, 255, 0.35), 18, 0.1, 0, 2);
+    -fx-background-color: -fsl2-card-hover-translucent;
+    -fx-border-color: -monet-primary-transparent-45;
+    -fx-effect: dropshadow(gaussian, -monet-primary-transparent-35, 18, 0.1, 0, 2);
 }
 
 .fsl-addon-card .two-line-list-item > .first-line > .title {
@@ -183,18 +243,18 @@
 }
 
 .fsl-addon-card .tag {
-    -fx-background-color: rgba(123, 108, 255, 0.18);
+    -fx-background-color: -monet-primary-transparent-18;
     -fx-background-radius: 6;
     -fx-text-fill: -fsl-ember-light;
 }
 
 /* ---------- Page header + pill tabs (download page) ---------- */
 .fsl-download-page {
-    -fx-background-color: linear-gradient(to bottom, rgba(26, 22, 64, 0.55), rgba(12, 11, 24, 0.0) 40%);
+    -fx-background-color: linear-gradient(to bottom, -fsl2-glow, rgba(12, 11, 24, 0.0) 40%);
 }
 
 .fsl-page-title {
-    -fx-text-fill: #F2F2FF;
+    -fx-text-fill: -fsl2-text-soft-2;
     -fx-font-size: 26px;
     -fx-font-weight: bold;
 }
@@ -205,7 +265,7 @@
 }
 
 .fsl-pill-tabs {
-    -fx-background-color: rgba(10, 9, 22, 0.70);
+    -fx-background-color: -fsl2-veil;
     -fx-background-radius: 14;
     -fx-border-color: -fsl-glass-border;
     -fx-border-radius: 14;
@@ -215,7 +275,7 @@
 .fsl-pill-indicator {
     -fx-background-color: linear-gradient(to bottom right, -fsl-ember-light, -fsl-ember 50%, -fsl-ember-deep);
     -fx-background-radius: 10;
-    -fx-effect: dropshadow(gaussian, rgba(110, 95, 255, 0.55), 14, 0.15, 0, 2);
+    -fx-effect: dropshadow(gaussian, -monet-primary-transparent-55, 14, 0.15, 0, 2);
 }
 
 .fsl-pill {
@@ -232,26 +292,26 @@
 }
 
 .fsl-pill:hover {
-    -fx-text-fill: #F2F2FF;
+    -fx-text-fill: -fsl2-text-soft-2;
 }
 
 .fsl-pill:hover .svg {
-    -fx-fill: #F2F2FF;
+    -fx-fill: -fsl2-text-soft-2;
 }
 
 .fsl-pill:selected {
-    -fx-text-fill: #FFFFFF;
+    -fx-text-fill: -fsl2-text-bright;
     -fx-font-weight: bold;
 }
 
 .fsl-pill:selected .svg {
-    -fx-fill: #FFFFFF;
+    -fx-fill: -fsl2-text-bright;
 }
 
 .fsl-pill-separator {
     -fx-min-width: 1;
     -fx-max-width: 1;
-    -fx-background-color: rgba(150, 140, 255, 0.22);
+    -fx-background-color: -monet-primary-transparent-22;
 }
 
 /* ---------- Launch card (PCL-style animated launch card) ---------- */
@@ -276,7 +336,7 @@
 
 /* PCL: LabLaunchingName, 13.5 px, default weight */
 .fsl-launch-name {
-    -fx-text-fill: #FFFFFF;
+    -fx-text-fill: -fsl2-text-bright;
     -fx-font-size: 14px;
     -fx-font-weight: normal;
 }
@@ -286,13 +346,13 @@
     -fx-min-height: 4;
     -fx-max-height: 4;
     -fx-pref-height: 4;
-    -fx-background-color: rgba(70, 62, 128, 0.95);
+    -fx-background-color: -fsl2-track;
     -fx-background-radius: 2;
     -fx-background-insets: 0;
 }
 
 .fsl-launch-progress > .track {
-    -fx-background-color: rgba(70, 62, 128, 0.95);
+    -fx-background-color: -fsl2-track;
     -fx-background-radius: 2;
     -fx-background-insets: 0;
 }
@@ -311,7 +371,7 @@
 }
 
 .fsl-launch-value {
-    -fx-text-fill: #E8E8FF;
+    -fx-text-fill: -fsl2-text-soft;
     -fx-font-size: 12px;
     -fx-font-weight: normal;
 }

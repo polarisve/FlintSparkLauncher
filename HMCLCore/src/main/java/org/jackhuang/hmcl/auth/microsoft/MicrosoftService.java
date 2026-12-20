@@ -43,6 +43,9 @@ import java.net.HttpURLConnection;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -167,19 +170,45 @@ public class MicrosoftService {
 
         // Check MC ownership, this is necessary, see GitHub#2979
         callback.onLoginStage(OAuth.LoginStage.ENTITLEMENT);
+
+        // FSL: the ownership check and the profile lookup do not depend on each other, so they are
+        // issued at the same time. The stages are still reported in order, this only saves one round
+        // trip, which makes signing in feel a little quicker without changing what is verified.
+        CompletableFuture<MinecraftProfileResponse> profileFuture = CompletableFuture.supplyAsync(() -> {
+            try {
+                MinecraftProfileResponse response = getMinecraftProfile(minecraftResponse.tokenType, minecraftResponse.accessToken);
+                handleErrorResponse(response);
+                return response;
+            } catch (AuthenticationException | IOException e) {
+                throw new CompletionException(e);
+            }
+        });
+
         HttpURLConnection request = HttpRequest.GET("https://api.minecraftservices.com/entitlements/mcstore")
                 .authorization("Bearer " + minecraftResponse.accessToken)
                 .retry(5)
                 .accept("application/json").createConnection();
 
         if (request.getResponseCode() != 200) {
+            profileFuture.cancel(true);
             throw new ResponseCodeException("https://api.minecraftservices.com/entitlements/mcstore", request.getResponseCode());
         }
 
         // Get Minecraft Account UUID
         callback.onLoginStage(OAuth.LoginStage.PROFILE);
-        MinecraftProfileResponse profileResponse = getMinecraftProfile(minecraftResponse.tokenType, minecraftResponse.accessToken);
-        handleErrorResponse(profileResponse);
+        MinecraftProfileResponse profileResponse;
+        try {
+            profileResponse = profileFuture.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while waiting for the Minecraft profile", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof AuthenticationException authenticationException) throw authenticationException;
+            if (cause instanceof IOException ioException) throw ioException;
+            if (cause instanceof RuntimeException runtimeException) throw runtimeException;
+            throw new AuthenticationException(cause);
+        }
 
         return new MicrosoftSession(minecraftResponse.tokenType, minecraftResponse.accessToken, notAfter, liveRefreshToken,
                 new MicrosoftSession.User(minecraftResponse.username), new MicrosoftSession.GameProfile(profileResponse.id, profileResponse.name));

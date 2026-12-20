@@ -71,6 +71,11 @@ public class OAuth {
         } catch (ExecutionException e) {
             if (e.getCause() instanceof InterruptedException) {
                 throw new NoSelectedCharacterException();
+            } else if (e.getCause() instanceof AuthenticationException) {
+                // FSL: a real authentication failure of the callback phase (the user cancelled the
+                // sign-in, the state did not match, the wait timed out...) must reach the UI as is,
+                // otherwise it would be reported as a network problem.
+                throw (AuthenticationException) e.getCause();
             } else {
                 throw new ServerDisconnectException(e);
             }

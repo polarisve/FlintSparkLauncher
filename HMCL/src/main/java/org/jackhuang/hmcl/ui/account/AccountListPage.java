@@ -22,6 +22,7 @@ import javafx.beans.property.*;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import javafx.collections.FXCollections;
+import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.scene.control.ScrollPane;
@@ -81,6 +82,29 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
     public AccountListPage() {
         items = MappedObservableList.create(accounts, AccountListItem::new);
         selectedAccount = createSelectedItemPropertyFor(items, Account.class);
+
+        // FSL: the items are recreated whenever an account entry is replaced, which drops the selected toggle.
+        // Restore the selection from the account list so that the radio indicator of the current account
+        // never ends up unchecked (e.g. after re-logging into an already added account).
+        items.addListener((ListChangeListener<AccountListItem>) change -> restoreSelection());
+    }
+
+    /// Reselects the item that represents the currently selected account.
+    private void restoreSelection() {
+        Account target = Accounts.getSelectedAccount();
+        if (target == null)
+            return;
+
+        Account current = selectedAccount.get();
+        if (current != null && Accounts.isSameAccount(current, target))
+            return;
+
+        for (AccountListItem item : items) {
+            if (item.getUserData() instanceof Account itemAccount && Accounts.isSameAccount(itemAccount, target)) {
+                selectedAccount.set(itemAccount);
+                return;
+            }
+        }
     }
 
     public ObjectProperty<Account> selectedAccountProperty() {
@@ -165,7 +189,6 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
 
                         ObservableValue<String> title = BindingMapping.of(server, AuthlibInjectorServer::getName);
                         item.titleProperty().bind(title);
-                        item.setSubtitle(server.getDisplayHostUrl());
                         Tooltip tooltip = new Tooltip();
                         tooltip.textProperty().bind(Bindings.format("%s (%s)", title, server.getUrl()));
                         FXUtils.installFastTooltip(item, tooltip);

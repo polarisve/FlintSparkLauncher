@@ -19,6 +19,7 @@ package org.jackhuang.hmcl.ui.decorator;
 
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.construct.Navigator;
+import org.jackhuang.hmcl.ui.fsl.FslPalette;
 import org.jackhuang.hmcl.ui.fsl.FslNavigationTabs;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import org.jackhuang.hmcl.ui.fsl.ds.FslTopBar;
@@ -47,7 +48,11 @@ import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
-import javafx.scene.paint.Color;
+import javafx.css.PseudoClass;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
+import javafx.scene.paint.RadialGradient;
+import javafx.scene.paint.Stop;
 import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 import org.glavo.monetfx.ColorRole;
@@ -68,6 +73,27 @@ import org.jetbrains.annotations.Nullable;
 final class MainWindowPane extends StackPane {
     /// The diameter, in pixels, of the rounded window corners.
     private static final double ARC = 8.0;
+
+    /// FSL: window backdrop used while the window is not fully transparent.
+    ///
+    /// The launcher is built around a dark gradient rather than a flat surface colour, so the
+    /// opaque window keeps the same gradient as [org.jackhuang.hmcl.ui.fsl.EmberBackground]. A flat
+    /// fill made the window turn solid black as soon as the appearance settings were touched.
+    /// The gradient runs left to right (lighter on the left, darker on the right) to match the title
+    /// bar, and its colors are the fixed violet steps of the backdrop palette instead of values
+    /// derived from the accent, so the window keeps its identity whatever theme colour is picked.
+    private static Background createWindowBackground() {
+        return new Background(
+                new BackgroundFill(new LinearGradient(
+                        0, 0, 1, 0.35, true, CycleMethod.NO_CYCLE,
+                        new Stop(0, FslPalette.BACKDROP_BOTTOM),
+                        new Stop(0.35, FslPalette.BACKDROP_MIDDLE),
+                        new Stop(1, FslPalette.BACKDROP_TOP)),
+                        CornerRadii.EMPTY, Insets.EMPTY));
+    }
+
+    /// Set on the title bar when it should stop being see-through.
+    private static final PseudoClass PSEUDO_TITLE_BAR_SOLID = PseudoClass.getPseudoClass("solid");
 
     /// The decorator whose state and actions are represented by this pane.
     private final Decorator decorator;
@@ -113,14 +139,8 @@ final class MainWindowPane extends StackPane {
         setClip(clip);
 
         backgroundProperty().bind(Bindings.createObjectBinding(
-                () -> Themes.windowTransparentProperty().get()
-                        ? null
-                        : new Background(new BackgroundFill(
-                        Themes.getColorScheme().getColor(ColorRole.SURFACE_CONTAINER),
-                        CornerRadii.EMPTY,
-                        Insets.EMPTY)),
-                Themes.windowTransparentProperty(),
-                Themes.colorSchemeProperty()));
+                () -> Themes.windowTransparentProperty().get() ? null : createWindowBackground(),
+                Themes.windowTransparentProperty(), Themes.colorSchemeProperty()));
 
         Region backgroundNode = createBackgroundNode();
 
@@ -331,23 +351,15 @@ final class MainWindowPane extends StackPane {
     }
 
     /// Recomputes the title-bar background for the current theme and transparency preference.
+    ///
+    /// The gradient itself lives in CSS (`.jfx-tool-bar.fsl-titlebar` and its `:solid` variant).
+    /// FSL used to push a flat fill through `setBackground` here, which overrode that gradient and
+    /// turned the title bar into a solid black band the moment the appearance settings were changed;
+    /// only a restart (which never ran this code again) brought the gradient back. Switching a
+    /// pseudo class keeps one single source of truth for the gradient and applies instantly.
     private void updateTitleBarBackground() {
-        @Nullable ColorScheme colorScheme = Themes.getColorScheme();
-        if (colorScheme == null) {
-            titleBar.setBackground(null);
-        } else if (Themes.titleBarTransparentProperty().get()) {
-            Color surface = colorScheme.getSurface();
-            titleBar.setBackground(new Background(new BackgroundFill(
-                    new Color(surface.getRed(), surface.getGreen(), surface.getBlue(), 0.5),
-                    CornerRadii.EMPTY,
-                    Insets.EMPTY)));
-        } else {
-            // FSL: dark glass title bar instead of the upstream primary-container fill
-            titleBar.setBackground(new Background(new BackgroundFill(
-                    Themes.FSL_TITLE_BAR_COLOR,
-                    CornerRadii.EMPTY,
-                    Insets.EMPTY)));
-        }
+        titleBar.setBackground(null);
+        titleBar.pseudoClassStateChanged(PSEUDO_TITLE_BAR_SOLID, !Themes.titleBarTransparentProperty().get());
     }
 
     /// Rebuilds the navigation bar from the current page state.

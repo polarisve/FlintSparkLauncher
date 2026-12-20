@@ -136,7 +136,6 @@ public class PersonalizationPage extends StackPane {
     private static void addThemeAppearanceRefreshListener(InvalidationListener listener) {
         settings().selectedThemeProperty().addListener(listener);
         settings().getThemeAppearanceOverrides().addListener(listener);
-        settings().themeBrightnessModeProperty().addListener(listener);
         settings().backgroundTypeProperty().addListener(listener);
         if (FXUtils.DARK_MODE != null) {
             FXUtils.DARK_MODE.addListener(listener);
@@ -432,26 +431,11 @@ public class PersonalizationPage extends StackPane {
         ComponentList backgroundLoadingList = new ComponentList();
 
         {
-            LineSelectButton<String> brightnessPane = new LineSelectButton<>();
+            // FSL: a single appearance mode. Light mode and "follow system" were removed, so this row
+            // is informational only and always reports the built-in dark look.
+            LinePane brightnessPane = new LinePane();
             brightnessPane.setTitle(i18n("settings.launcher.brightness"));
-            brightnessPane.setConverter(name -> i18n("settings.launcher.brightness."
-                    + Objects.requireNonNullElse(name, "auto").trim().toLowerCase(Locale.ROOT)));
-            brightnessPane.setItems(Arrays.asList("auto", "light", "dark"));
-            bindThemeAppearanceLineSelectButton(
-                    brightnessPane,
-                    LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE,
-                    settings().themeBrightnessModeProperty(),
-                    () -> {
-                        try {
-                            @Nullable Brightness brightness = ThemePackManager.resolveCurrentThemeBrightness(
-                                    ThemePackManager.currentResolveContext());
-                            return brightness == null
-                                    ? "auto"
-                                    : brightness == Brightness.DARK ? "dark" : "light";
-                        } catch (IOException | RuntimeException e) {
-                            return "auto";
-                        }
-                    });
+            brightnessPane.setSubtitle(i18n("settings.launcher.brightness.dark"));
 
             themeAppearanceList.getContent().add(brightnessPane);
         }

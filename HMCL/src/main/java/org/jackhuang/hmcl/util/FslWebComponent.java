@@ -173,6 +173,71 @@ public final class FslWebComponent {
         }
     }
 
+    /// Returns whether the jars needed for `javafx.web` are already complete locally, so the module
+    /// can be loaded without downloading anything.
+    public static boolean isReadyLocally() {
+        if (isLoaded()) {
+            return true;
+        }
+
+        @Nullable List<Dependency> dependencies = findDependencies();
+        if (dependencies == null) {
+            return false;
+        }
+        for (Dependency dependency : dependencies) {
+            if (!isValid(dependency)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Preloads `javafx.web` in the background, so that picking the embedded login right after
+    /// start-up opens the window at once instead of waiting for the module to be patched in.
+    ///
+    /// FSL: only a component whose jars are complete locally is warmed up. Downloading them here
+    /// meant that every first run silently fetched about 35MB right after the main window appeared,
+    /// and that download raced with the very same one the login pane starts when it is prepared,
+    /// which is what made adding an account slow. Missing jars are left to that install path.
+    ///
+    /// Nothing happens when the module is loaded already, when its jars are not complete locally,
+    /// or when this platform has no known `javafx.web` build. The preload never blocks the caller:
+    /// it runs on a daemon thread, and the login window keeps its own install path as the fallback.
+    ///
+    /// @param onLoaded runs on the JavaFX application thread once `javafx.web` can be used; it is
+    ///                 not called when preloading is skipped or fails
+    public static void warmUp(Runnable onLoaded) {
+        if (isLoaded()) {
+            javafx.application.Platform.runLater(onLoaded);
+            return;
+        }
+        if (!isSupported()) {
+            return;
+        }
+        // FSL: never fetch the jars here, see the note above
+        if (!isReadyLocally()) {
+            LOG.info("Skipped the javafx.web warm up, its jars are not complete locally");
+            return;
+        }
+
+        Thread thread = new Thread(() -> {
+            try {
+                // Loads the module from the jars that are already in place, see #getInstallTask()
+                getInstallTask().run();
+                if (isLoaded()) {
+                    LOG.info("Preloaded javafx.web for the embedded Microsoft login");
+                    javafx.application.Platform.runLater(onLoaded);
+                } else {
+                    LOG.warning("javafx.web is still unavailable after the warm up");
+                }
+            } catch (Throwable e) {
+                LOG.warning("Failed to preload javafx.web", e);
+            }
+        }, "fsl-javafx-web-warmup");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     /// Creates a task that downloads any missing jars and then loads `javafx.web`.
     ///
     /// The task does nothing if `javafx.web` is already loaded.

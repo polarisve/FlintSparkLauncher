@@ -20,8 +20,12 @@ package org.jackhuang.hmcl.game;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
+import javafx.application.Platform;
+import javafx.beans.InvalidationListener;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectPropertyBase;
+import javafx.beans.value.ObservableValue;
+import javafx.collections.SetChangeListener;
 import javafx.scene.image.Image;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.addon.mod.ModLoaderType;
@@ -29,6 +33,7 @@ import org.jackhuang.hmcl.java.JavaRuntime;
 import org.jackhuang.hmcl.modpack.ModpackConfiguration;
 import org.jackhuang.hmcl.modpack.ModpackProvider;
 import org.jackhuang.hmcl.setting.*;
+import org.jackhuang.hmcl.setting.property.SettingProperty;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.util.FileSaver;
 import org.jackhuang.hmcl.util.Lang;
@@ -44,6 +49,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -67,6 +74,12 @@ public class HMCLGameInstance extends DefaultGameInstance {
 
     /// Cached instance-local game settings, or `null` when none exist after loading.
     private GameSettings.@Nullable Instance gameSettings;
+
+    /// The settings object that property-level auto-save listeners were installed on.
+    private GameSettings.@Nullable Instance autoSaveSetting;
+
+    /// Whether a deferred settings write is already scheduled.
+    private boolean saveScheduled;
 
     /// Creates a registered instance bound to the given repository snapshot.
     ///
@@ -253,6 +266,8 @@ public class HMCLGameInstance extends DefaultGameInstance {
         if (installAutoSave) {
             setting.addListener(a -> saveSettings());
         }
+
+        installPropertyAutoSave(setting);
     }
 
     /// Saves the settings asynchronously when writable and still owned by the current instance.
@@ -274,6 +289,63 @@ public class HMCLGameInstance extends DefaultGameInstance {
             SettingFileUtils.backupInvalidConfig(file);
         }
         FileSaver.save(file, LauncherSettings.SETTINGS_GSON.toJson(setting));
+    }
+
+    /// Installs property-level listeners that keep the settings file in sync with edits.
+    ///
+    /// [GameSettings] only forwards the first invalidation of a property to its own listeners, so a
+    /// listener registered on the settings object misses later edits and the file keeps the stale
+    /// value (for example `launcherVisibility`). Listening on every setting property and on the
+    /// override set covers all later edits as well.
+    private void installPropertyAutoSave(GameSettings.Instance setting) {
+        if (autoSaveSetting == setting) {
+            return;
+        }
+        autoSaveSetting = setting;
+
+        InvalidationListener listener = observable -> {
+            // JavaFX 属性在未被读取前会保持失效状态，后续赋值不再派发通知；这里主动读取一次，
+            // 保证连续修改设置时每一次改动都能被观察到。
+            if (observable instanceof ObservableValue<?> value) {
+                value.getValue();
+            }
+            scheduleSaveSettings();
+        };
+        for (Class<?> type = setting.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (!SettingProperty.class.isAssignableFrom(field.getType()) || Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    SettingProperty<?> property = (SettingProperty<?>) field.get(setting);
+                    if (property != null) {
+                        property.addListener(listener);
+                    }
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    LOG.warning("Failed to watch setting property: " + field.getName() + ", " + e);
+                }
+            }
+        }
+
+        setting.getOverrideProperties().addListener((SetChangeListener<String>) change -> scheduleSaveSettings());
+    }
+
+    /// Coalesces a burst of property changes into a single write.
+    private void scheduleSaveSettings() {
+        if (saveScheduled) {
+            return;
+        }
+        saveScheduled = true;
+        try {
+            Platform.runLater(() -> {
+                saveScheduled = false;
+                saveSettings();
+            });
+        } catch (IllegalStateException e) {
+            saveScheduled = false;
+            saveSettings();
+        }
     }
 
     /// Saves the settings synchronously when writable and still owned by the current instance.
@@ -308,6 +380,7 @@ public class HMCLGameInstance extends DefaultGameInstance {
         if (allowSave) {
             gameSettingsReadOnly = false;
             setting.addListener(a -> saveSettings());
+            installPropertyAutoSave(setting);
         } else {
             gameSettingsReadOnly = true;
         }
@@ -512,7 +585,7 @@ public class HMCLGameInstance extends DefaultGameInstance {
         }
 
         try {
-            Files.delete(file);
+            Files.deleteIfExists(file);
         } catch (IOException e) {
             LOG.warning("Failed to delete abnormal launch marker: " + file, e);
         }

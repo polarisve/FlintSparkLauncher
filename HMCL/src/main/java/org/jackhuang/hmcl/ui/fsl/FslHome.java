@@ -76,9 +76,7 @@ public final class FslHome {
         Canvas avatar = new Canvas(64, 64);
         Label name = Fsl.title("");
         name.setStyle("-fx-font-size: 15px;");
-        Label type = Fsl.muted("");
-
-        VBox card = new VBox(8, avatar, name, type);
+        VBox card = new VBox(8, avatar, name);
         card.getStyleClass().add("fsl-account-card");
         card.setAlignment(Pos.CENTER);
         card.setOnMouseClicked(e -> Controllers.navigate(Controllers.getAccountListPage()));
@@ -88,12 +86,10 @@ public final class FslHome {
                 TexturesLoader.unbindAvatar(avatar);
                 TexturesLoader.drawAvatar(avatar, TexturesLoader.getDefaultSkinImage());
                 name.setText(i18n("account.missing"));
-                type.setText(i18n("fsl.home.account.add"));
             } else {
                 TexturesLoader.bindAvatar(avatar, account);
                 String profileName = account.getProfileName();
                 name.setText(StringUtils.isBlank(profileName) ? account.getProfileID().toString() : profileName);
-                type.setText(Accounts.getLocalizedLoginTypeName(Accounts.getAccountFactory(account)));
             }
         });
         return card;

@@ -231,6 +231,18 @@ public final class Accounts {
         return !SettingsManager.isGameAccountsReadOnly() && !SettingsManager.isUserGameAccountsReadOnly();
     }
 
+    /// Flips the portability flag of the given account and persists the account records.
+    ///
+    /// The entry keeps its position in {@link #getAccounts()} on purpose: moving it used to be done by
+    /// removing and re-adding the entry, which reordered the account list (local and user accounts ended
+    /// up swapping places) and made the selection fall back to the first account of the list.
+    ///
+    /// @param account the account to move between local and user account files
+    public static void moveAccount(Account account) {
+        account.setPortable(!account.isPortable());
+        updateAccountMetadataRecords();
+    }
+
     /// Backs up and overwrites the account metadata and credential files selected by the portability flag.
     ///
     /// @param portable whether the target account files are local
@@ -389,8 +401,10 @@ public final class Accounts {
                 if (accounts.contains(account)) {
                     // valid
                 } else {
-                    // the previously selected account is gone
-                    selectedAccount.set(accounts.get(0));
+                    // the entry of the previously selected account may have been replaced in place
+                    // (e.g. re-logging into an already added account), so keep the selection on the same player
+                    Account replacement = account != null ? findSameAccount(account) : null;
+                    selectedAccount.set(replacement != null ? replacement : accounts.get(0));
                 }
             }
         };
@@ -577,6 +591,10 @@ public final class Accounts {
     public static String localizeErrorMessage(Exception exception) {
         if (exception instanceof NoCharacterException) {
             return i18n("account.failed.no_character");
+        } else if (exception instanceof OAuthCallbackException) {
+            // FSL: cancelling the sign-in in the browser, a mismatch of the callback state, a missing
+            // authorization code, a timeout or an unusable callback port are not network errors.
+            return OAuthServer.localizeCallbackFailure((OAuthCallbackException) exception);
         } else if (exception instanceof ServerDisconnectException) {
             if (exception.getCause() instanceof SSLException) {
                 if (exception.getCause().getMessage() != null && exception.getCause().getMessage().contains("Remote host terminated")) {
@@ -646,7 +664,13 @@ public final class Accounts {
         } else if (exception.getClass() == AuthenticationException.class) {
             return exception.getLocalizedMessage();
         } else {
-            return exception.getClass().getName() + ": " + exception.getLocalizedMessage();
+            // FSL: never show a bare class name (or a raw English message) to the user,
+            // keep the message as a readable summary instead
+            String detail = exception.getLocalizedMessage();
+            if (detail == null || detail.isBlank()) {
+                return i18n("account.failed.unexpected");
+            }
+            return i18n("account.failed.unexpected") + " " + detail;
         }
     }
 }

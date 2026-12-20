@@ -38,7 +38,7 @@
 }
 
 .subtitle-label {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
 }
 
 .hyperlink {
@@ -243,7 +243,7 @@
 }
 
 .class-title Rectangle {
-    -fx-fill: -monet-on-surface-variant;
+    -fx-fill: #F3F0FF;
 }
 
 .advanced-list-box-item {
@@ -304,13 +304,13 @@
 }
 
 .two-line-list-item > HBox > .subtitle {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
     -fx-font-weight: normal;
     -fx-font-size: 12px;
 }
 
 .two-line-list-item > .second-line > .subtitle Text {
-    -fx-fill: -monet-on-surface-variant;
+    -fx-fill: #F3F0FF;
 }
 
 .two-line-list-item > .first-line .scroll-bar {
@@ -339,7 +339,7 @@
 }
 
 .two-line-item-second-large > .first-line > .title, .two-line-item-second-large-title {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
     -fx-font-weight: normal;
     -fx-font-size: 12px;
 }
@@ -568,7 +568,7 @@
 }
 
 .dialog-cancel {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
     -fx-padding: 0.7em 0.8em;
 }
 
@@ -1153,7 +1153,7 @@
 }
 
 .options-list-item .label.subtitle {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
 }
 
 .options-list-item.no-padding {
@@ -1183,7 +1183,7 @@
 }
 
 .options-sublist-wrapper .expand-icon .svg {
-    -fx-fill: -monet-on-surface-variant;
+    -fx-fill: #F3F0FF;
 }
 
 .options-sublist-wrapper .expand-icon .svg:disabled {
@@ -1593,7 +1593,7 @@
 }
 
 .custom-color-dialog .jfx-color-dialog-cancel {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
     -fx-padding: 0.7em 0.8em;
 }
 
@@ -1909,7 +1909,7 @@
 }
 
 .line-component .subtitle-label {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
 }
 
 .line-component.no-padding .line-component-container {
@@ -1925,11 +1925,11 @@
 }
 
 .line-button .trailing-label {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
 }
 
 .line-button .trailing-icon .svg {
-    -fx-fill: -monet-on-surface-variant;
+    -fx-fill: #F3F0FF;
     -fx-opacity: 1;
 }
 
@@ -1946,7 +1946,7 @@
 }
 
 .line-select-button .menu-container .subtitle-label {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
 }
 
 .line-select-button .menu-container:selected .title-label {
@@ -2068,7 +2068,7 @@
 .date-picker-popup .day-cell.previous-month,
 .date-picker-popup .day-cell.next-month {
     -fx-background-color: transparent;
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
 }
 
 .date-picker-popup .day-cell.hovered {
@@ -2083,11 +2083,11 @@
 
 .date-picker-popup .left-button .jfx-svg-glyph,
 .date-picker-popup .right-button .jfx-svg-glyph {
-    -fx-fill: -monet-on-surface-variant;
+    -fx-fill: #F3F0FF;
 }
 
 .date-picker-popup .title {
-    -fx-text-fill: -monet-on-surface-variant;
+    -fx-text-fill: #F3F0FF;
 }
 
 /* FSL: keep glyph edges pixel-sharp.

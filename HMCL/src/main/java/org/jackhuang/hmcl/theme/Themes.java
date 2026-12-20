@@ -176,6 +176,27 @@ public final class Themes {
                 context);
     }
 
+    /// Whether the launcher still runs on its built-in violet accent.
+    ///
+    /// The bundled wallpaper, the hand-tuned violet details in fsl.css and the login artwork were all
+    /// designed for that one accent, so nothing derived from it may replace them. Only a colour the
+    /// user actually picked is allowed to repaint those surfaces.
+    public static boolean usesDefaultAccent() {
+        LauncherSettings settings = settings();
+        if (!settings.getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_COLOR)) {
+            return true;
+        }
+        ThemeColorType type = settings.themeColorTypeProperty().get();
+        if (type == null || type == ThemeColorType.DEFAULT) {
+            return true;
+        }
+        if (type == ThemeColorType.CUSTOM) {
+            ThemeColor custom = settings.customThemeColorProperty().get();
+            return custom == null || ThemeColor.DEFAULT.color().equals(custom.color());
+        }
+        return false;
+    }
+
     /// Resolves a Monet seed color from configured theme color and background sources.
     static ThemeColor resolveThemeColor(
             ThemeColor fallback,
@@ -463,32 +484,17 @@ public final class Themes {
     ///
     /// @return the brightness used by theme condition matching
     public static Brightness getThemeConditionBrightness() {
-        if (!settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE)) {
-            return Brightness.DARK;
-        }
-
-        String themeBrightnessMode = settings().themeBrightnessModeProperty().get();
-        return switch (Objects.toString(themeBrightnessMode, "").trim().toLowerCase(Locale.ROOT)) {
-            case "light" -> Brightness.LIGHT;
-            case "dark" -> Brightness.DARK;
-            default -> getAutomaticBrightness();
-        };
+        // FSL: the launcher ships a single appearance mode only. Light mode and "follow system" were
+        // removed, so brightness no longer depends on settings or on the operating system theme.
+        return Brightness.DARK;
     }
 
     /// Returns the effective brightness from launcher, theme, and system settings.
     ///
     /// @return the effective launcher brightness
     public static Brightness getCurrentBrightness() {
-        Brightness contextBrightness = getThemeConditionBrightness();
-        if (!settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE)) {
-            try {
-                return Objects.requireNonNullElse(
-                        ThemePackManager.resolveCurrentThemeBrightness(ThemeResolveContext.current(contextBrightness)),
-                        contextBrightness);
-            } catch (IOException | RuntimeException ignored) {
-            }
-        }
-        return contextBrightness;
+        // FSL: single appearance mode - always dark, never derived from theme packs or the system.
+        return Brightness.DARK;
     }
 
     /// Returns the brightness requested by the current system or platform settings.
@@ -580,6 +586,16 @@ public final class Themes {
     /// Returns the current MonetFX color scheme.
     public static ColorScheme getColorScheme() {
         return colorScheme.get();
+    }
+
+    /// Hue of the hand-tuned violet used by `fsl-ui.css` (`-fsl2-primary`) and by the painted
+    /// backdrops. Everything decorative in FSL was designed around this hue, so a custom accent has
+    /// to rotate those colours instead of leaving a violet shell behind non-violet controls.
+    private static final Color FSL_DESIGN_HUE = Color.web("#A78BFA");
+
+    /// Hue of the built-in violet, in degrees.
+    public static double designHue() {
+        return FSL_DESIGN_HUE.getHue();
     }
 
     /// Returns the current JavaFX launcher background and node opacity property.
@@ -750,12 +766,15 @@ public final class Themes {
                     }
                 }
                 break;
-            case BUILTIN:
+            case BUILTIN: {
                 BuiltinBackground builtinBackground =
                         BuiltinBackground.fromIdOrFallback(resolvedBackground.builtinBackgroundId());
+                // The bundled artwork is always used exactly as shipped, so the palette of the
+                // previous stable release is reproduced without any hue drift.
                 image = loadBuiltinBackgroundImage(builtinBackground.id());
                 imageThemeColor = builtinBackground.themeColor();
                 break;
+            }
             case PAINT:
                 @Nullable Paint paint = resolvedBackground.paint();
                 return new LoadedBackground.Paint(
@@ -1117,17 +1136,9 @@ public final class Themes {
             FXUtils.DARK_MODE != null ? FXUtils.DARK_MODE : settings().themeBrightnessModeProperty()
     );
 
-    /// FSL title bar fill used when the title bar is not transparent.
-    public static final Color FSL_TITLE_BAR_COLOR = Color.web("#0D0C1A", 0.94);
-
-    /// FSL title text and icon fill on [#FSL_TITLE_BAR_COLOR].
-    private static final Color FSL_TITLE_FILL = Color.web("#ECEBFF");
-
     /// The title text fill derived from the current color scheme.
     private static final ObjectBinding<Color> titleFill = Bindings.createObjectBinding(
-            () -> titleBarTransparent.get()
-                    ? getColorScheme().getOnSurface()
-                    : FSL_TITLE_FILL,
+            () -> getColorScheme().getOnSurface(),
             colorSchemeProperty(),
             titleBarTransparent
     );

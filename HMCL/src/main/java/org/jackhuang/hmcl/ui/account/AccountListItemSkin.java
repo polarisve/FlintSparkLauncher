@@ -20,6 +20,7 @@ package org.jackhuang.hmcl.ui.account;
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXRadioButton;
 import javafx.beans.binding.Bindings;
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Cursor;
@@ -49,6 +50,8 @@ import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public final class AccountListItemSkin extends SkinBase<AccountListItem> {
 
+    private ChangeListener<Boolean> portableListener;
+
     public AccountListItemSkin(AccountListItem skinnable) {
         super(skinnable);
 
@@ -61,10 +64,14 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
 
         JFXRadioButton chkSelected = new JFXRadioButton();
         chkSelected.setMouseTransparent(true);
-        BorderPane.setAlignment(chkSelected, Pos.CENTER);
+        // FSL: the selected account is marked by a plain radio dot in front of the row,
+        // exactly like the upstream launcher, instead of a "in use" chip next to the name.
+        // Upstream pins the dot to the left edge of the card, outside the HBox, so the
+        // spacing below it stays identical to the upstream launcher.
+        chkSelected.getStyleClass().add("fsl-account-radio");
         chkSelected.selectedProperty().bind(skinnable.selectedProperty());
-        chkSelected.setVisible(false);
-        chkSelected.setManaged(false);
+        BorderPane.setAlignment(chkSelected, Pos.CENTER);
+        root.setLeft(chkSelected);
 
         HBox center = new HBox();
         center.setSpacing(8);
@@ -78,13 +85,10 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
         title.textProperty().bind(skinnable.titleProperty());
         Label subtitle = new Label();
         subtitle.getStyleClass().add("subtitle");
-        subtitle.textProperty().bind(skinnable.subtitleProperty());
-        if (skinnable.getAccount() instanceof AuthlibInjectorAccount) {
-            Tooltip tooltip = new Tooltip();
-            AuthlibInjectorServer server = ((AuthlibInjectorAccount) skinnable.getAccount()).getServer();
-            tooltip.textProperty().bind(BindingMapping.of(server, AuthlibInjectorServer::toString));
-            FXUtils.installSlowTooltip(subtitle, tooltip);
-        }
+        Account acc0 = skinnable.getAccount();
+        subtitle.setText(acc0 instanceof AuthlibInjectorAccount
+                ? ((AuthlibInjectorAccount) acc0).getServer().getName()
+                : Accounts.getLocalizedLoginTypeName(Accounts.getAccountFactory(acc0)));
         VBox item = new VBox(title, subtitle);
         item.getStyleClass().add("two-line-list-item");
         BorderPane.setAlignment(item, Pos.CENTER);
@@ -92,14 +96,9 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
         StackPane avatar = new StackPane(canvas);
         avatar.getStyleClass().add("fsl-account-avatar");
 
-        Label current = new Label(i18n("account.current"));
-        current.getStyleClass().add("fsl-chip");
-        current.visibleProperty().bind(skinnable.selectedProperty());
-        current.managedProperty().bind(skinnable.selectedProperty());
-
-        center.getChildren().setAll(avatar, item, current);
+        center.getChildren().setAll(avatar, item);
         root.setCenter(center);
-        BorderPane.setMargin(center, new Insets(0, 0, 0, 4));
+        BorderPane.setMargin(center, new Insets(0, 0, 0, 8));
 
         HBox right = new HBox(6);
         right.setAlignment(Pos.CENTER_RIGHT);
@@ -121,13 +120,14 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
             moveAccount(skinnable);
         });
         btnMove.getStyleClass().add("toggle-icon4");
-        if (skinnable.getAccount().isPortable()) {
-            btnMove.setGraphic(SVG.PUBLIC.createIcon());
-            FXUtils.installFastTooltip(btnMove, i18n("account.move_to_global"));
-        } else {
-            btnMove.setGraphic(SVG.OUTPUT.createIcon());
-            FXUtils.installFastTooltip(btnMove, i18n("account.move_to_portable"));
-        }
+        // FSL: keep the move button in sync with the account instead of relying on the row being rebuilt,
+        // so switching between global and local account files no longer recreates the row (which reloaded
+        // the avatar and dropped the selection).
+        Tooltip moveTooltip = new Tooltip();
+        FXUtils.installFastTooltip(btnMove, moveTooltip);
+        updateMoveButton(btnMove, moveTooltip, skinnable.getAccount());
+        portableListener = (o, oldValue, newValue) -> updateMoveButton(btnMove, moveTooltip, skinnable.getAccount());
+        skinnable.getAccount().portableProperty().addListener(portableListener);
         spinnerMove.setContent(btnMove);
         right.getChildren().add(spinnerMove);
 
@@ -191,24 +191,22 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
 
     /// Moves the account between local and user account files.
     private static void moveAccount(AccountListItem skinnable) {
-        Account account = skinnable.getAccount();
-        Accounts.getAccounts().remove(account);
-        if (account.isPortable()) {
-            account.setPortable(false);
-            if (!Accounts.getAccounts().contains(account))
-                Accounts.getAccounts().add(account);
-        } else {
-            account.setPortable(true);
-            if (!Accounts.getAccounts().contains(account)) {
-                int idx = 0;
-                for (int i = Accounts.getAccounts().size() - 1; i >= 0; i--) {
-                    if (Accounts.getAccounts().get(i).isPortable()) {
-                        idx = i + 1;
-                        break;
-                    }
-                }
-                Accounts.getAccounts().add(idx, account);
-            }
+        Accounts.moveAccount(skinnable.getAccount());
+    }
+
+    /// Reflects the portability flag on the move button (icon and tooltip).
+    private static void updateMoveButton(JFXButton button, Tooltip tooltip, Account account) {
+        boolean portable = account.isPortable();
+        button.setGraphic(portable ? SVG.PUBLIC.createIcon() : SVG.OUTPUT.createIcon());
+        tooltip.setText(i18n(portable ? "account.move_to_global" : "account.move_to_portable"));
+    }
+
+    @Override
+    public void dispose() {
+        if (portableListener != null) {
+            getSkinnable().getAccount().portableProperty().removeListener(portableListener);
+            portableListener = null;
         }
+        super.dispose();
     }
 }

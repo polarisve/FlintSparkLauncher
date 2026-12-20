@@ -23,6 +23,7 @@ import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,6 +36,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -522,9 +524,7 @@ public final class DefaultGameRepositoryDraft implements GameRepositoryDraft {
 
         Path removals = rollbackDirectory.resolve("removed");
         Files.createDirectories(removals);
-        Path rollbackRoot = Files.createTempDirectory(removals, "instance-");
-        Files.delete(rollbackRoot);
-        moveReplacing(root, rollbackRoot);
+        Path rollbackRoot = moveToUniquePath(root, removals, "instance-" + UUID.randomUUID(), "");
         removed.add(new RemovedRoot(root, rollbackRoot));
     }
 
@@ -597,10 +597,46 @@ public final class DefaultGameRepositoryDraft implements GameRepositoryDraft {
 
         Path backups = rollbackDirectory.resolve("backups");
         Files.createDirectories(backups);
-        Path backup = Files.createTempFile(backups, prefix, suffix);
-        Files.delete(backup);
-        moveReplacing(target, backup);
-        return backup;
+        return moveToUniquePath(target, backups, prefix + UUID.randomUUID(), suffix);
+    }
+
+    /// Moves a file or directory into `directory` under a name that is guaranteed not to exist.
+    ///
+    /// Windows refuses to atomically replace an existing directory and may keep a deleted entry in a
+    /// delete-pending state, which makes the previous "create temp entry, delete it, move onto it"
+    /// sequence fail with [FileAlreadyExistsException] or [java.nio.file.AccessDeniedException].
+    /// Reserving a fresh unique name avoids that race entirely.
+    ///
+    /// @param source    the file or directory to move
+    /// @param directory the directory that receives the entry
+    /// @param prefix    the file name prefix
+    /// @param suffix    the file name suffix
+    /// @return the path the source was moved to
+    /// @throws IOException if the entry cannot be moved
+    private static Path moveToUniquePath(
+            Path source,
+            Path directory,
+            String prefix,
+            String suffix) throws IOException {
+        IOException failure = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Path target = directory.resolve(prefix + (attempt == 0 ? "" : "-" + attempt) + suffix);
+            try {
+                Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+                return target;
+            } catch (AtomicMoveNotSupportedException e) {
+                try {
+                    Files.move(source, target);
+                    return target;
+                } catch (IOException e2) {
+                    failure = e2;
+                    e2.addSuppressed(e);
+                }
+            } catch (IOException e) {
+                failure = e;
+            }
+        }
+        throw failure != null ? failure : new IOException("Unable to move " + source + " into " + directory);
     }
 
     /// Removes instance roots first created by this draft.

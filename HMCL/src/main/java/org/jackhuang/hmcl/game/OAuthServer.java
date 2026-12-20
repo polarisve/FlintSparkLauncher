@@ -20,6 +20,7 @@ package org.jackhuang.hmcl.game;
 import fi.iki.elonen.NanoHTTPD;
 import org.jackhuang.hmcl.auth.AuthenticationException;
 import org.jackhuang.hmcl.auth.OAuth;
+import org.jackhuang.hmcl.auth.OAuthCallbackException;
 import org.jackhuang.hmcl.event.Event;
 import org.jackhuang.hmcl.event.EventManager;
 import org.jackhuang.hmcl.theme.Themes;
@@ -38,6 +39,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.jackhuang.hmcl.util.Lang.mapOf;
@@ -46,6 +49,15 @@ import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
+    /// FSL: ports the local callback server tries to bind, in order.
+    private static final int[] PORTS = {29111, 29112, 29113, 29114, 29115};
+
+    /// FSL: human readable form of [#PORTS], shown to the user when every port is taken.
+    private static final String PORT_RANGE = "29111-29115";
+
+    /// FSL: how long the launcher waits for the browser to come back before giving up.
+    private static final int WAIT_FOR_TIMEOUT_SECONDS = 180;
+
     private final int port;
     private final CompletableFuture<String> future = new CompletableFuture<>();
     private final String codeVerifier;
@@ -91,12 +103,22 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
 
     @Override
     public String getRedirectURI() {
-        return String.format("http://localhost:%d/auth-response", port);
+        // FSL: the redirect URI is now the root path, so Azure only has to register
+        // http://localhost/ and the port fallback does not change the registered URI.
+        return String.format("http://localhost:%d/", port);
     }
 
     @Override
     public String waitFor() throws InterruptedException, ExecutionException {
-        return future.get();
+        try {
+            return future.get(WAIT_FOR_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            LOG.warning("Timed out after " + WAIT_FOR_TIMEOUT_SECONDS + " seconds waiting for the browser callback");
+            OAuthCallbackException failure =
+                    new OAuthCallbackException(OAuthCallbackException.Reason.TIMEOUT, null, null, e);
+            future.completeExceptionally(failure);
+            throw new ExecutionException(failure);
+        }
     }
 
     @Override
@@ -106,7 +128,11 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
 
     @Override
     public Response serve(IHTTPSession session) {
-        if (!"/auth-response".equals(session.getUri())) {
+        // FSL: the redirect URI is the root path now, so the browser asks for "/".
+        // "/auth-response" is still accepted, so a redirect URI registered in Azure
+        // before this change keeps working during the transition.
+        String uri = session.getUri();
+        if (!"/".equals(uri) && !"/auth-response".equals(uri) && !"".equals(uri)) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_HTML, "");
         }
 
@@ -127,23 +153,44 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
         }
         String parameters = session.getQueryParameterString();
 
-        Map<String, String> query = mapOf(NetworkUtils.parseQuery(parameters));
+        // FSL: the root path may also be requested without any query, which must not blow up
+        Map<String, String> query = StringUtils.isBlank(parameters)
+                ? new HashMap<>()
+                : mapOf(NetworkUtils.parseQuery(parameters));
 
         String code = query.get("code");
-        if (code != null) {
-            if (this.state.equals(query.get("state"))) {
-                idToken = query.get("id_token");
-                future.complete(code);
-            } else if (query.containsKey("state")) {
-                LOG.warning("Failed to authenticate: invalid state in parameters");
-                future.completeExceptionally(new AuthenticationException("Failed to authenticate: invalid state"));
-            } else {
-                LOG.warning("Failed to authenticate: missing state in parameters");
-                future.completeExceptionally(new AuthenticationException("Failed to authenticate: missing state"));
-            }
-        } else {
+        String errorCode = query.get("error");
+        String errorDescription = query.get("error_description");
+
+        // FSL: remember the reason of the failure, so the page shows what went wrong
+        // instead of always claiming that the authorization is done
+        @Nullable OAuthCallbackException.Reason failure = null;
+
+        if (errorCode != null) {
+            LOG.warning("Failed to authenticate: " + errorCode
+                    + (errorDescription == null ? "" : ", " + errorDescription));
+            failure = "access_denied".equals(errorCode)
+                    ? OAuthCallbackException.Reason.ACCESS_DENIED
+                    : OAuthCallbackException.Reason.AUTHORIZATION_FAILED;
+        } else if (code == null) {
             LOG.warning("Failed to authenticate: missing authorization code in parameters");
-            future.completeExceptionally(new AuthenticationException("Failed to authenticate: missing authorization code"));
+            failure = OAuthCallbackException.Reason.MISSING_CODE;
+        } else if (this.state.equals(query.get("state"))) {
+            idToken = query.get("id_token");
+            future.complete(code);
+        } else if (query.containsKey("state")) {
+            LOG.warning("Failed to authenticate: invalid state in parameters");
+            failure = OAuthCallbackException.Reason.STATE_MISMATCH;
+        } else {
+            LOG.warning("Failed to authenticate: missing state in parameters");
+            failure = OAuthCallbackException.Reason.STATE_MISMATCH;
+        }
+
+        OAuthCallbackException callbackFailure = failure == null
+                ? null
+                : new OAuthCallbackException(failure, errorCode, errorDescription);
+        if (callbackFailure != null) {
+            future.completeExceptionally(callbackFailure);
         }
 
         String html;
@@ -151,9 +198,13 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
             html = IOUtils.readFullyAsString(OAuthServer.class.getResourceAsStream("/assets/microsoft_auth.html"))
                     .replace("%style%", Themes.getTheme().toColorScheme().toStyleSheet().replace("-monet", "--monet"))
                     .replace("%lang%", Locale.getDefault().toLanguageTag())
-                    .replace("%success%", i18n("message.success"))
+                    .replace("%success%", callbackFailure == null
+                            ? i18n("message.success")
+                            : i18n("account.methods.microsoft.callback.failed"))
                     .replace("%ok%", i18n("button.ok"))
-                    .replace("%close_page%", i18n("account.methods.microsoft.close_page"));
+                    .replace("%close_page%", callbackFailure == null
+                            ? i18n("account.methods.microsoft.close_page")
+                            : localizeCallbackFailure(callbackFailure));
         } catch (IOException e) {
             LOG.error("Failed to load html", e);
             return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_HTML, "");
@@ -176,6 +227,33 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
         stop();
     }
 
+    /// FSL: turns a callback failure into a localized message, used by both the page shown in the
+    /// browser and the login pane, so the user never sees "failed to connect to the authentication
+    /// server" when the sign-in was simply cancelled or timed out.
+    ///
+    /// @param exception the failure reported by this server
+    /// @return the localized explanation
+    public static String localizeCallbackFailure(OAuthCallbackException exception) {
+        switch (exception.getReason()) {
+            case ACCESS_DENIED:
+                return i18n("account.methods.microsoft.error.authorization_denied");
+            case AUTHORIZATION_FAILED:
+                return i18n("account.methods.microsoft.error.authorization_failed",
+                        exception.getErrorCode() != null ? exception.getErrorCode() : "unknown");
+            case STATE_MISMATCH:
+                return i18n("account.methods.microsoft.error.state_mismatch");
+            case MISSING_CODE:
+                return i18n("account.methods.microsoft.error.missing_code");
+            case TIMEOUT:
+                return i18n("account.methods.microsoft.error.authorization_timeout");
+            case SERVER_BIND_FAILED:
+                return i18n("account.methods.microsoft.error.callback_server_failed",
+                        exception.getDetail() != null ? exception.getDetail() : PORT_RANGE);
+            default:
+                return i18n("account.methods.microsoft.error.unexpected");
+        }
+    }
+
     public static class Factory implements OAuth.Callback {
         public final EventManager<GrantDeviceCodeEvent> onGrantDeviceCode = new EventManager<>();
         public final EventManager<LoginCompletedDeviceCodeEvent> onLoginCompletedDeviceCode = new EventManager<>();
@@ -193,6 +271,15 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
         /// FSL: the pending embedded-login session, or `null` when none is in progress.
         private final AtomicReference<@Nullable NativeClientOAuthSession> nativeSession = new AtomicReference<>();
 
+        /// FSL: when `true`, the localhost callback server is used even if `javafx.web` is
+        /// available, so the user can complete the login in the system browser.
+        private volatile boolean preferBrowserCallback;
+
+        /// FSL: see [#preferBrowserCallback]. Reset by the caller once the session is created.
+        public void setPreferBrowserCallback(boolean preferBrowserCallback) {
+            this.preferBrowserCallback = preferBrowserCallback;
+        }
+
         @Override
         public OAuth.Session startServer() throws IOException, AuthenticationException {
             if (StringUtils.isBlank(getClientId())) {
@@ -200,8 +287,9 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
             }
 
             // FSL: with javafx.web available, log in through the embedded window and the
-            // native client redirect URI instead of a localhost callback server
-            if (FslWebComponent.isLoaded()) {
+            // native client redirect URI instead of a localhost callback server, unless the
+            // user explicitly chose the system browser
+            if (!preferBrowserCallback && FslWebComponent.isLoaded()) {
                 NativeClientOAuthSession session = new NativeClientOAuthSession(closed -> nativeSession.compareAndSet(closed, null));
                 @Nullable NativeClientOAuthSession previous = nativeSession.getAndSet(session);
                 if (previous != null) {
@@ -211,7 +299,7 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
             }
 
             IOException exception = null;
-            for (int port : new int[]{29111, 29112, 29113, 29114, 29115}) {
+            for (int port : PORTS) {
                 try {
                     OAuthServer server = new OAuthServer(port);
                     server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true);
@@ -220,7 +308,10 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
                     exception = e;
                 }
             }
-            throw exception;
+            // FSL: do not stay silent when every port is taken, tell the user what to do
+            LOG.warning("Failed to start the local callback server on ports " + PORT_RANGE, exception);
+            throw new OAuthCallbackException(OAuthCallbackException.Reason.SERVER_BIND_FAILED,
+                    null, PORT_RANGE, exception);
         }
 
         @Override
