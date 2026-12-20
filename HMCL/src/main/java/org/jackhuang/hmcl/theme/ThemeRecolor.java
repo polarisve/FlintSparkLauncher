@@ -1,9 +1,19 @@
 /*
- * FSL: recolouring helpers that change nothing but colour.
+ * Flint Spark Launcher (FSL), a modified version of Hello Minecraft! Launcher.
+ * Copyright (C) 2026 FSL contributors
  *
- * The launcher's palette was hand-tuned around one violet hue. When the user picks another theme
- * colour only the hue may move: saturation, lightness, alpha and every layout/metric in the
- * stylesheets and wallpapers stay byte-for-byte identical so the design keeps looking the same.
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 package org.jackhuang.hmcl.theme;
 

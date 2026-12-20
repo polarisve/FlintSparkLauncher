@@ -25,13 +25,9 @@ import javafx.scene.paint.Color;
 import org.glavo.monetfx.Brightness;
 import org.glavo.monetfx.ColorRole;
 import org.glavo.monetfx.ColorScheme;
-import org.glavo.monetfx.ColorStyle;
 import org.jackhuang.hmcl.theme.ThemeColor;
-import org.jackhuang.hmcl.theme.ThemeRecolor;
 import org.jackhuang.hmcl.theme.Themes;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
@@ -247,6 +243,7 @@ public final class StyleSheets {
         builder.append("}\n");
         return toStyleSheetUri(builder.toString());
     }
+
     /// Returns the stylesheet to use for the FSL visual layer.
     ///
     /// The shipped file references the generated `-monet-*` palette for every colour it paints, so
@@ -255,15 +252,18 @@ public final class StyleSheets {
     private static String getRecoloredStyleSheet(String resource) {
         return resource;
     }
+
     public static void init(Scene scene) {
         Bindings.bindContent(scene.getStylesheets(), stylesheets);
     }
 
     private StyleSheets() {
     }
+
     static {
         String[] array = new String[]{
                 getFontStyleSheet(),
+
                 getThemeStyleSheet(),
                 getBrightnessStyleSheet(),
                 "/assets/css/root.css",
