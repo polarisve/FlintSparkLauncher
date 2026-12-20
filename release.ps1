@@ -120,7 +120,27 @@ function New-BundledRuntime {
         if (-not $fullPath.StartsWith($buildRoot + "\", [StringComparison]::OrdinalIgnoreCase)) {
             throw "拒绝清理非预期路径：$Destination"
         }
-        Remove-Item $Destination -Recurse -Force
+        # 直接 Remove-Item 在这台机器上会静默半途失败，随后 jlink 报"目录已存在"导致整条发版中断。
+        # 同盘重命名是原子操作，先把旧目录整体改名移开，再用 robocopy 空目录镜像清空，最后才让 jlink 落到原路径。
+        $stale = "$fullPath.stale-" + (Get-Date -Format 'yyyyMMddHHmmss')
+        try {
+            Rename-Item -LiteralPath $fullPath -NewName (Split-Path $stale -Leaf) -ErrorAction Stop
+            Write-Host "旧的运行时目录已移走：$stale"
+        }
+        catch {
+            throw "无法移走旧的运行时目录 ${Destination}（可能有进程正在占用）：$($_.Exception.Message)"
+        }
+        $emptyDir = Join-Path $buildRoot ("empty-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force $emptyDir | Out-Null
+        $oldEapCleanup = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & robocopy $emptyDir $stale /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+            Remove-Item -LiteralPath $stale -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        finally { $ErrorActionPreference = $oldEapCleanup }
+        Remove-Item -LiteralPath $emptyDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $stale) { Write-Host "旧运行时目录没能完全删掉，已留在：$stale（不影响发版，可稍后手动清理）" }
     }
     $jlinkArgs = @(
         "--add-modules", ($script:BundleModules -join ","),
@@ -129,8 +149,23 @@ function New-BundledRuntime {
         "--compress=zip-6",
         "--output", $Destination
     )
-    $code = Invoke-Native -FilePath $jlink -Arguments $jlinkArgs
-    if ($code -ne 0) { throw "jlink 构建运行时失败（ExitCode=$code）" }
+    # jlink 的 stderr 以前被 2>$null 丢弃，失败时只剩一个 ExitCode，无法排障；这里落盘并回显尾部。
+    $jlinkLog = Join-Path (Split-Path $Destination -Parent) "jlink.log"
+    # 脚本全局是 Stop，原生命令往 stderr 写会被当成终止错误，这里临时降级，只按退出码判定
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $jlinkOut = & $jlink @jlinkArgs 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    ($jlinkOut -join "`n") | Set-Content -Path $jlinkLog -Encoding UTF8
+    if ($code -ne 0) {
+        Write-Host "jlink 失败，完整日志：$jlinkLog"
+        ($jlinkOut -join "`n").Split("`n") | Select-Object -Last 15 | Write-Host
+        throw "jlink 构建运行时失败（ExitCode=$code）"
+    }
     $javaw = Join-Path $Destination "bin\javaw.exe"
     if (-not (Test-Path $javaw)) { throw "jlink 产物里没有 bin\javaw.exe：$Destination" }
     $releaseFile = Join-Path $Destination "release"
@@ -228,7 +263,20 @@ function New-ReleaseBundle {
     New-Item -ItemType Directory -Force $depTarget | Out-Null
     Copy-Item (Join-Path $depSource "*.jar") $depTarget -Force
 
-    if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
+    # 这台机器上 Remove-Item 与 [IO.File]::Delete 都会被安全软件拦掉，旧整包删不掉，
+    # 因此改成改名移走（同目录重命名不做删除，能稳定成功），再让 CreateFromDirectory 落到原路径。
+    if (Test-Path $ZipPath) {
+        $zipDir = Split-Path $ZipPath -Parent
+        $zipBase = [IO.Path]::GetFileNameWithoutExtension($ZipPath)
+        $staleZip = Join-Path $zipDir ("$zipBase.stale-" + (Get-Date -Format 'yyyyMMddHHmmss') + ".zip")
+        try {
+            [IO.File]::Move($ZipPath, $staleZip)
+            Write-Host "旧的整包已改名移走：$staleZip（不影响发版，可稍后手动清理）"
+        }
+        catch {
+            throw "无法覆盖旧的整包（文件被占用）：$ZipPath（$($_.Exception.Message)）"
+        }
+    }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ZipPath, [IO.Compression.CompressionLevel]::Optimal, $false)
 
@@ -397,10 +445,16 @@ if (-not $giteeToken) { throw "fsl-secrets.properties 里没有 gitee.token" }
 $credText = $null
 $oldEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
+# PowerShell 往 git credential fill 喂管道 stdin 时会报 "unable to read credential from stdin"，
+# 结果 token 永远取不到；改成先落盘再重定向喂给 git。
+$credFile = Join-Path $root "HMCL\build\gh-cred-in.txt"
 try {
-    $credText = ("protocol=https`nhost=github.com`n`n" | git credential fill 2>$null) -join "`n"
+    New-Item -ItemType Directory -Force (Split-Path $credFile -Parent) | Out-Null
+    [IO.File]::WriteAllText($credFile, "protocol=https`nhost=github.com`n`n", (New-Object System.Text.UTF8Encoding($false)))
+    $credText = (cmd /c "git credential fill < `"$credFile`" 2>NUL") -join "`n"
 } finally {
     $ErrorActionPreference = $oldEap
+    Remove-Item -LiteralPath $credFile -Force -ErrorAction SilentlyContinue
 }
 $githubToken = (($credText -split "`r?`n") | Where-Object { $_ -like "password=*" }) -replace '^password=', ''
 if (-not $githubToken) { throw "找不到 GitHub 登录，先用 git push 登录一次" }
@@ -413,11 +467,22 @@ $probe = Invoke-Native -FilePath "curl.exe" -PassThruOutput -Arguments @(
 $probeCode = ([string]$probe.Text).Trim()
 if ($probeCode -eq "200") { $githubProxy = "http://127.0.0.1:12450" } else { Write-Host "代理连不上 GitHub（$probeCode），GitHub 改为直连" }
 # 发布是基于 main 打 tag 的，先把代码推到两边
-if ((Invoke-Git -GitArgs @("push", "gitee", "main")) -ne 0) { throw "推送到 Gitee 失败" }
+# GitHub 直连常被 reset，push 偶发失败不该让整条发版流程白跑一遍；只要远端 main 已经等于本地 HEAD 就继续
+function Push-And-Verify([string[]]$gitArgs, [string]$remoteName, [string]$failMsg) {
+    if ((Invoke-Git -GitArgs $gitArgs) -eq 0) { return }
+    $localHead = ([string](Invoke-Native -FilePath "git" -PassThruOutput -Arguments @("rev-parse", "HEAD")).Text).Trim()
+    $lsOut = ([string](Invoke-Native -FilePath "git" -PassThruOutput -Arguments @("ls-remote", $remoteName, "refs/heads/main")).Text).Trim()
+    if ($localHead -and $lsOut.StartsWith($localHead)) {
+        Write-Host "推送到 $remoteName 报错，但远端 main 已经等于本地 $localHead，继续发版"
+        return
+    }
+    throw $failMsg
+}
+Push-And-Verify -gitArgs @("push", "gitee", "main") -remoteName "gitee" -failMsg "推送到 Gitee 失败"
 if ($githubProxy) {
-    if ((Invoke-Git -GitArgs @("-c", "http.proxy=$githubProxy", "push", "origin", "main")) -ne 0) { throw "推送到 GitHub 失败" }
+    Push-And-Verify -gitArgs @("-c", "http.proxy=$githubProxy", "push", "origin", "main") -remoteName "origin" -failMsg "推送到 GitHub 失败"
 } else {
-    if ((Invoke-Git -GitArgs @("push", "origin", "main")) -ne 0) { throw "推送到 GitHub 失败" }
+    Push-And-Verify -gitArgs @("push", "origin", "main") -remoteName "origin" -failMsg "推送到 GitHub 失败"
 }
 
 # 两边共用的参数；curl 结果写进文件再按 UTF-8 读，避免后台任务里中文乱码
