@@ -1450,7 +1450,10 @@
 *******************************************************************************/
 
 .jfx-spinner .arc {
-    -fx-stroke: -monet-primary-container;
+    /* FSL: `-monet-primary-container` is pinned to a dark violet (#3B2F63) by the fixed
+       palette, which left the turning circle almost invisible on the dark dialog surface.
+       The spinning arc now follows the bright primary, the same violet the labels use. */
+    -fx-stroke: -monet-primary;
 }
 
 .small-spinner {

@@ -96,7 +96,9 @@ public final class EmberBackground extends Pane {
             opacity = 0.55;
         }
         if (Themes.windowTransparentProperty().get()) {
-            opacity = Math.min(opacity, 0.62);
+            // Transparent window: this full-window gradient layer must step aside entirely,
+            // otherwise it keeps painting an opaque veil over the desktop.
+            opacity = 0;
         }
         setOpacity(opacity);
     }

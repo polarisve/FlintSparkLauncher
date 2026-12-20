@@ -295,7 +295,12 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
                 switchToBrowser.setOnAction(e -> this.step.set(new Step.StartAuthorizationCodeLogin(false)));
                 rootContainer.getChildren().add(switchToBrowser);
 
-                browserTaskExecutor = FslWebComponent.getInstallTask()
+                // FSL: joins the install the background warm up already started, so the jars are
+                // never downloaded twice on the same files
+                browserTaskExecutor = Task.supplyAsync("Prepare javafx.web", () -> {
+                            FslWebComponent.installAsync().join();
+                            return null;
+                        })
                         .whenComplete(Schedulers.javafx(), exception -> {
                             if (!(this.step.get() instanceof Step.StartAuthorizationCodeLogin current) || !current.embedded()) {
                                 return;

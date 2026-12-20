@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.jackhuang.hmcl.util.gson.JsonUtils.listTypeOf;
@@ -195,14 +196,16 @@ public final class FslWebComponent {
     /// Preloads `javafx.web` in the background, so that picking the embedded login right after
     /// start-up opens the window at once instead of waiting for the module to be patched in.
     ///
-    /// FSL: only a component whose jars are complete locally is warmed up. Downloading them here
-    /// meant that every first run silently fetched about 35MB right after the main window appeared,
-    /// and that download raced with the very same one the login pane starts when it is prepared,
-    /// which is what made adding an account slow. Missing jars are left to that install path.
+    /// FSL: missing jars are fetched here as well, on the warm-up daemon thread. Skipping them used
+    /// to mean that the very first embedded login paid for the whole download while the user was
+    /// staring at the "preparing" line, which is what made that click feel like a hang; the download
+    /// now happens in the background right after the main window appears. Every install goes through
+    /// [#installAsync()], so the login pane joins the download already in flight instead of starting
+    /// a second one on the same files.
     ///
-    /// Nothing happens when the module is loaded already, when its jars are not complete locally,
-    /// or when this platform has no known `javafx.web` build. The preload never blocks the caller:
-    /// it runs on a daemon thread, and the login window keeps its own install path as the fallback.
+    /// Nothing happens when the module is loaded already or when this platform has no known
+    /// `javafx.web` build. The preload never blocks the caller: it runs on a daemon thread, and the
+    /// login window keeps its own install path as the fallback.
     ///
     /// @param onLoaded runs on the JavaFX application thread once `javafx.web` can be used; it is
     ///                 not called when preloading is skipped or fails
@@ -214,28 +217,64 @@ public final class FslWebComponent {
         if (!isSupported()) {
             return;
         }
-        // FSL: never fetch the jars here, see the note above
-        if (!isReadyLocally()) {
-            LOG.info("Skipped the javafx.web warm up, its jars are not complete locally");
-            return;
-        }
 
-        Thread thread = new Thread(() -> {
-            try {
-                // Loads the module from the jars that are already in place, see #getInstallTask()
-                getInstallTask().run();
-                if (isLoaded()) {
-                    LOG.info("Preloaded javafx.web for the embedded Microsoft login");
-                    javafx.application.Platform.runLater(onLoaded);
-                } else {
-                    LOG.warning("javafx.web is still unavailable after the warm up");
-                }
-            } catch (Throwable e) {
-                LOG.warning("Failed to preload javafx.web", e);
+        installAsync().whenComplete((ignored, exception) -> {
+            if (isLoaded()) {
+                LOG.info("Preloaded javafx.web for the embedded Microsoft login");
+                javafx.application.Platform.runLater(onLoaded);
+            } else if (exception != null) {
+                LOG.warning("Failed to preload javafx.web", exception);
+            } else {
+                LOG.warning("javafx.web is still unavailable after the warm up");
             }
-        }, "fsl-javafx-web-warmup");
-        thread.setDaemon(true);
-        thread.start();
+        });
+    }
+
+    /// FSL: the install that is currently in flight, or `null` when none is running.
+    ///
+    /// The warm up and the login pane both go through [#installAsync()], which used to be two
+    /// independent download tasks racing on the same jars.
+    private static @Nullable CompletableFuture<Void> installFuture;
+
+    /// Starts the download and the module patch of `javafx.web`, or joins the one already running.
+    ///
+    /// Only one install runs at a time: every caller gets the same future, which completes once the
+    /// module can be used or fails with the install error. A finished but unsuccessful install is
+    /// dropped, so a later call retries it. The work happens on a daemon thread and never blocks the
+    /// caller.
+    ///
+    /// @return a future completing when `javafx.web` is available
+    public static CompletableFuture<Void> installAsync() {
+        CompletableFuture<Void> future;
+        synchronized (FslWebComponent.class) {
+            if (isLoaded()) {
+                return CompletableFuture.completedFuture(null);
+            }
+
+            if (installFuture != null && installFuture.isDone()) {
+                // Failed or patched nothing, let the next caller try again
+                installFuture = null;
+            }
+
+            if (installFuture == null) {
+                CompletableFuture<Void> created = new CompletableFuture<>();
+                installFuture = created;
+
+                Thread thread = new Thread(() -> {
+                    try {
+                        getInstallTask().run();
+                        created.complete(null);
+                    } catch (Throwable e) {
+                        created.completeExceptionally(e);
+                    }
+                }, "fsl-javafx-web-install");
+                thread.setDaemon(true);
+                thread.start();
+            }
+
+            future = installFuture;
+        }
+        return future;
     }
 
     /// Creates a task that downloads any missing jars and then loads `javafx.web`.

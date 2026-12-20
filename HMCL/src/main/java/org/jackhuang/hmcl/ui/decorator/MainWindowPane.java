@@ -57,6 +57,7 @@ import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 import org.glavo.monetfx.ColorRole;
 import org.glavo.monetfx.ColorScheme;
+import org.jackhuang.hmcl.theme.LauncherBackground;
 import org.jackhuang.hmcl.theme.Themes;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
@@ -94,6 +95,8 @@ final class MainWindowPane extends StackPane {
 
     /// Set on the title bar when it should stop being see-through.
     private static final PseudoClass PSEUDO_TITLE_BAR_SOLID = PseudoClass.getPseudoClass("solid");
+    /// Mirrors {@link #PSEUDO_TITLE_BAR_SOLID} as a style class, which reliably drives the CSS rule.
+    private static final String FSL_TITLE_BAR_SOLID_CLASS = "fsl-titlebar-solid";
 
     /// The decorator whose state and actions are represented by this pane.
     private final Decorator decorator;
@@ -261,8 +264,12 @@ final class MainWindowPane extends StackPane {
         Region backgroundNode = new Region();
         backgroundNode.setMouseTransparent(true);
         StackPane.setAlignment(backgroundNode, Pos.BOTTOM_CENTER);
-        holder.onWeakChangeAndOperate(Themes.backgroundProperty(), background -> {
-            double opacity = background.opacity();
+        // Draws the theme background, but steps aside completely while the window is transparent,
+        // otherwise this full-window layer keeps an opaque veil over the desktop.
+        InvalidationListener syncBackground = observable -> {
+            LauncherBackground background = Themes.backgroundProperty().get();
+            double opacity = background != null && !Themes.windowTransparentProperty().get()
+                    ? background.opacity() : 0;
             if (opacity >= 0.001) {
                 backgroundNode.setBackground(background.background());
                 backgroundNode.setOpacity(opacity);
@@ -270,7 +277,10 @@ final class MainWindowPane extends StackPane {
                 backgroundNode.setBackground(null);
                 backgroundNode.setOpacity(0);
             }
-        });
+        };
+        Themes.backgroundProperty().addListener(holder.weak(syncBackground));
+        Themes.windowTransparentProperty().addListener(holder.weak(syncBackground));
+        syncBackground.invalidated(null);
         return backgroundNode;
     }
 
@@ -359,7 +369,15 @@ final class MainWindowPane extends StackPane {
     /// pseudo class keeps one single source of truth for the gradient and applies instantly.
     private void updateTitleBarBackground() {
         titleBar.setBackground(null);
-        titleBar.pseudoClassStateChanged(PSEUDO_TITLE_BAR_SOLID, !Themes.titleBarTransparentProperty().get());
+        boolean solid = !Themes.titleBarTransparentProperty().get();
+        titleBar.pseudoClassStateChanged(PSEUDO_TITLE_BAR_SOLID, solid);
+        // Style-class toggle: JavaFX always re-applies CSS on class changes, unlike an unused pseudo class.
+        if (solid) {
+            if (!titleBar.getStyleClass().contains(FSL_TITLE_BAR_SOLID_CLASS))
+                titleBar.getStyleClass().add(FSL_TITLE_BAR_SOLID_CLASS);
+        } else {
+            titleBar.getStyleClass().remove(FSL_TITLE_BAR_SOLID_CLASS);
+        }
     }
 
     /// Rebuilds the navigation bar from the current page state.
