@@ -29,7 +29,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.stream.Stream;
 
@@ -336,6 +338,11 @@ public final class JavaRuntimeRepair {
             // immediately after this one, downloading a second time.
             downloadJavaFx(dialog, featureVersion);
 
+            // The exe stub chooses its Java before any of this code runs, so the launcher may well be
+            // opened again with another runtime. Prepare that one as well, otherwise the next start
+            // downloads a second JavaFX module set and shows the loading window all over again.
+            prepareJavaFxForOtherRuntimes(dialog, featureVersion);
+
             return candidate;
         } finally {
             if (dialog != null)
@@ -386,6 +393,51 @@ public final class JavaRuntimeRepair {
         } catch (IOException | RuntimeException e) {
             LOG.warning("Failed to download the JavaFX modules", e);
         }
+    }
+
+    /// Prepares the JavaFX modules for every other runtime the launcher may start with next time.
+    ///
+    /// The launcher stub picks the Java on its own, before any of this code runs:
+    /// HMCL_JAVA_HOME → JAVA_HOME → PATH → jre-arm64/jre-x64/jre-x86 next to the executable.
+    /// Preparing only the runtime downloaded here means the next start may land on a Java with a
+    /// different module set, download its JavaFX again and show the loading window a second time -
+    /// which is exactly what reopening the launcher did. Preparing the other candidates here keeps
+    /// the next start free of downloads.
+    private static void prepareJavaFxForOtherRuntimes(DownloadProgressWindow dialog, int alreadyPrepared) {
+        // Below and at or above [#MODERN_JAVAFX_FEATURE_VERSION] the patcher picks different JavaFX
+        // builds, so one preparation per set covers every installed runtime.
+        Set<Integer> prepared = new LinkedHashSet<>();
+        prepared.add(javaFxModuleSet(alreadyPrepared));
+
+        try {
+            for (JavaRuntimeBootstrap.Candidate candidate : JavaRuntimeBootstrap.findAll()) {
+                int featureVersion = candidate.getFeatureVersion();
+                if (featureVersion < JavaRuntimeBootstrap.MINIMUM_FEATURE_VERSION)
+                    continue;
+                if (!prepared.add(javaFxModuleSet(featureVersion)))
+                    continue;
+
+                downloadJavaFx(dialog, featureVersion);
+            }
+        } catch (RuntimeException e) {
+            LOG.warning("Failed to prepare the JavaFX modules for the other Java runtimes", e);
+        }
+
+        // The stub also looks at PATH, which [#JavaRuntimeBootstrap#findAll()] does not inspect, so
+        // the remaining set is always fetched as well. The cache is keyed by JavaFX version, hence
+        // having both sets is what makes any runtime start without downloading.
+        for (int featureVersion : new int[] {
+                JavaRuntimeBootstrap.PREFERRED_FEATURE_VERSION, MODERN_JAVAFX_FEATURE_VERSION}) {
+            if (!prepared.add(javaFxModuleSet(featureVersion)))
+                continue;
+
+            downloadJavaFx(dialog, featureVersion);
+        }
+    }
+
+    /// The JavaFX build family [SelfDependencyPatcher] picks for [featureVersion].
+    private static int javaFxModuleSet(int featureVersion) {
+        return featureVersion >= MODERN_JAVAFX_FEATURE_VERSION ? MODERN_JAVAFX_FEATURE_VERSION : 0;
     }
 
     /// Cached JavaFX jars of the current platform.
