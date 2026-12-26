@@ -22,6 +22,7 @@ import javafx.animation.Interpolator;
 import javafx.animation.ParallelTransition;
 import javafx.animation.ScaleTransition;
 import javafx.animation.TranslateTransition;
+import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -236,10 +237,69 @@ public final class FslHome {
                         if (release != null && snapshot != null) break;
                     }
                     card.getChildren().remove(status);
-                    if (release != null) card.getChildren().add(newsRow(i18n("fsl.home.news.release"), release));
-                    // A snapshot older than the release is not news
-                    if (snapshot != null && (release == null || snapshot.getReleaseDate().isAfter(release.getReleaseDate())))
-                        card.getChildren().add(newsRow(i18n("fsl.home.news.snapshot"), snapshot));
+
+                    // FSL: the rows used to be built once, so removing the installed instance kept the
+                    // "installed" chip until the launcher restarted. They are now rebuilt whenever the
+                    // selected repository publishes a new snapshot (instance added or removed) or the
+                    // selected game directory switches.
+                    final org.jackhuang.hmcl.download.game.GameRemoteVersion releaseVersion = release;
+                    final org.jackhuang.hmcl.download.game.GameRemoteVersion snapshotVersion = snapshot;
+                    Runnable rebuild = () -> {
+                        card.getChildren().removeIf(node -> node instanceof javafx.scene.layout.HBox);
+                        if (releaseVersion != null)
+                            card.getChildren().add(newsRow(i18n("fsl.home.news.release"), releaseVersion));
+                        // A snapshot older than the release is not news
+                        if (snapshotVersion != null && (releaseVersion == null
+                                || snapshotVersion.getReleaseDate().isAfter(releaseVersion.getReleaseDate())))
+                            card.getChildren().add(newsRow(i18n("fsl.home.news.snapshot"), snapshotVersion));
+
+                        // FSL: diagnostics for the "installed chip survives instance removal" report.
+                        org.jackhuang.hmcl.game.HMCLGameRepository currentRepository =
+                                org.jackhuang.hmcl.setting.GameDirectoryManager.getSelectedRepository();
+                        org.jackhuang.hmcl.util.logging.Logger.LOG.info("[FSL] version news rebuilt: repository="
+                                + System.identityHashCode(currentRepository)
+                                + ", loaded=" + (currentRepository != null && currentRepository.isLoaded())
+                                + ", release=" + (releaseVersion == null ? "-" : releaseVersion.getSelfVersion())
+                                + ", installed=" + (currentRepository != null && releaseVersion != null
+                                        && currentRepository.isLoaded()
+                                        && currentRepository.hasInstance(new org.jackhuang.hmcl.game.GameInstanceID(releaseVersion.getSelfVersion())))
+                                + ", inScene=" + (card.getScene() != null));
+                    };
+
+                    final ChangeListener<org.jackhuang.hmcl.game.HMCLGameRepositorySnapshot> snapshotListener =
+                            (observable, oldSnapshot, newSnapshot) -> rebuild.run();
+                    final ChangeListener<@Nullable HMCLGameInstance> instanceListener =
+                            (observable, oldInstance, newInstance) -> rebuild.run();
+                    final ChangeListener<org.jackhuang.hmcl.game.HMCLGameRepository> repositoryListener =
+                            (observable, oldRepository, newRepository) -> {
+                                if (oldRepository != null) {
+                                    oldRepository.snapshotProperty().removeListener(snapshotListener);
+                                    oldRepository.selectedInstanceProperty().removeListener(instanceListener);
+                                }
+                                if (newRepository != null) {
+                                    newRepository.snapshotProperty().addListener(snapshotListener);
+                                    newRepository.selectedInstanceProperty().addListener(instanceListener);
+                                }
+                                rebuild.run();
+                            };
+
+                    org.jackhuang.hmcl.game.HMCLGameRepository repository =
+                            org.jackhuang.hmcl.setting.GameDirectoryManager.getSelectedRepository();
+                    if (repository != null) {
+                        repository.snapshotProperty().addListener(snapshotListener);
+                        repository.selectedInstanceProperty().addListener(instanceListener);
+                    }
+                    org.jackhuang.hmcl.setting.GameDirectoryManager.selectedRepositoryProperty()
+                            .addListener(repositoryListener);
+                    rebuild.run();
+
+                    // FSL: the framework keeps the home page alive, so a dropped repository event used to
+                    // leave a stale "installed" chip until the launcher restarted. Rebuild whenever the card
+                    // becomes visible again to recover from such a missed event.
+                    card.visibleProperty().addListener((observable, wasVisible, isVisible) -> {
+                        if (Boolean.TRUE.equals(isVisible))
+                            rebuild.run();
+                    });
                 }).start();
         return card;
     }

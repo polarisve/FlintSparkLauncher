@@ -58,6 +58,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -71,6 +73,11 @@ public class DownloadPage extends Control implements DecoratorPage {
 
     /// FSL: upper bound of mods a single one-click install is allowed to pull in.
     private static final int MAX_AUTO_DEPENDENCIES = 30;
+    /// FSL: upper bound of how many levels of "dependency of a dependency" are walked. It is a pure
+    /// safety net -- a declaration loop is already impossible (every project is looked at once) and
+    /// the count bound above stops the walk far earlier. Reaching it is reported all the same, so
+    /// nothing is dropped without a word.
+    private static final int MAX_DEPENDENCY_DEPTH = 32;
     /// FSL: links to other projects inside an author's description, used only as a hint.
     private static final Pattern MODRINTH_PROJECT_LINK =
             Pattern.compile("modrinth\\.com/(?:mod|plugin|datapack|shader|resourcepack)/([A-Za-z0-9_\\-]+)");
@@ -545,12 +552,18 @@ public class DownloadPage extends Control implements DecoratorPage {
         /// FSL: set when this file declared nothing and the project level declaration was consulted
         /// instead, so the final message can state what was actually checked.
         private boolean projectLevelChecked;
+        /// FSL: declarations that could not be read from the mod site at all, listed so a failed
+        /// lookup is never mistaken for "this mod needs nothing".
+        private final List<String> failed = new ArrayList<>();
+        /// FSL: set when the safety bounds stopped the walk, so the missing deeper requirements are
+        /// reported instead of disappearing without a word.
+        private boolean limited;
     }
 
     /// FSL: collects the mods `file` requires (and what those require). For every dependency the
     /// newest file matching the instance's game version and mod loaders is chosen -- never blindly
     /// the newest file of the dependency. Ones already present in the mods folder are skipped.
-    private DependencyPlan resolveDependencies(RemoteAddon addon, RemoteAddon.Version file) {
+private DependencyPlan resolveDependencies(RemoteAddon addon, RemoteAddon.Version file) {
         DownloadProvider provider = page.getDownloadProvider();
         @Nullable GameVersionNumber gameVersion = targetGameVersion();
         Set<ModLoaderType> modLoaders = targetModLoaders();
@@ -558,83 +571,130 @@ public class DownloadPage extends Control implements DecoratorPage {
         @Nullable Path modsDir = instance != null ? instance.getRunDirectory().resolve("mods") : null;
 
         DependencyPlan plan = new DependencyPlan();
+        // FSL: a project id is only unique inside one site, so the key remembered here carries the
+        // source as well -- the same id may be a CurseForge project and a Modrinth project at once.
         Set<String> visited = new HashSet<>();
-        visited.add(file.projectId());
-        Deque<RemoteAddon.Version> queue = new ArrayDeque<>(List.of(file));
-        while (!queue.isEmpty() && plan.files.size() < MAX_AUTO_DEPENDENCIES) {
-            RemoteAddon.Version current = queue.poll();
-            for (RemoteAddon.Dependency dependency : current.dependencies()) {
-                RemoteAddon.DependencyType type = dependency.getType();
-                // FSL: a declaration whose project cannot be identified any more used to be dropped
-                // without a trace, which from the player's side looked like "this mod needs nothing".
-                if (type == RemoteAddon.DependencyType.BROKEN) {
-                    plan.unavailable.add(dependency.getId() != null
-                            ? dependency.getId() : i18n("fsl.mods.dependencies.unknown"));
-                    continue;
-                }
-                // FSL: optional dependencies are recognised and offered as well -- the author
-                // declared them, so the launcher must not pretend it saw nothing.
-                if (type != RemoteAddon.DependencyType.REQUIRED && type != RemoteAddon.DependencyType.OPTIONAL) {
-                    continue;
-                }
-                if (dependency.getSource() == null || dependency.getId() == null) {
-                    plan.unresolvedDeclarations++;
-                    continue;
-                }
-                if (!visited.add(dependency.getId())) continue;
-                try {
-                    RemoteAddon resolved = dependency.load(provider);
-                    if (resolved == RemoteAddon.BROKEN) {
-                        // FSL: the dependency project could not be looked up at all. Report it rather
-                        // than dropping it silently, which hid missing required mods completely.
-                        plan.unavailable.add(dependency.getId());
+        visited.add(dependencyKey(file.source(), file.projectId()));
+        List<RemoteAddon.Version> level = List.of(file);
+        int depth = 0;
+        while (!level.isEmpty()) {
+            // FSL: both bounds are safety nets only -- they keep a pathological declaration chain
+            // from running forever, and whatever they cut off is reported to the player.
+            if (depth >= MAX_DEPENDENCY_DEPTH || plan.files.size() >= MAX_AUTO_DEPENDENCIES) {
+                plan.limited = true;
+                break;
+            }
+            depth++;
+
+            List<PendingDependency> pendings = new ArrayList<>();
+            for (RemoteAddon.Version current : level) {
+                for (RemoteAddon.Dependency dependency : declaredDependencies(current, plan)) {
+                    RemoteAddon.DependencyType type = dependency.getType();
+                    // FSL: a declaration whose project cannot be identified any more used to be dropped
+                    // without a trace, which from the player's side looked like "this mod needs nothing".
+                    if (type == RemoteAddon.DependencyType.BROKEN) {
+                        plan.unavailable.add(dependency.getId() != null
+                                ? dependency.getId() : i18n("fsl.mods.dependencies.unknown"));
                         continue;
                     }
-                    // FSL: honour what this very dependency entry declares -- either the exact
-                    // version the author built against or a version range -- instead of always
-                    // taking the newest file of the dependency project.
-                    @Nullable DependencyConstraint constraint = DependencyConstraint.of(dependency, current.name());
-                    // FSL: CurseForge dependencies carry no version information at all, so the
-                    // publish time of the requiring file is the only hint available.
-                    boolean inferByPublishTime = dependency.getSource() == RemoteAddon.Source.CURSEFORGE;
-                    VersionChoice choice = pickCompatibleVersion(resolved,
-                            dependency.getSource().getRepository(), provider, gameVersion, modLoaders, constraint,
-                            current.datePublished(), inferByPublishTime);
-                    if (type == RemoteAddon.DependencyType.OPTIONAL) {
-                        // FSL: optional dependencies the author declared are installed together with
-                        // the required ones -- one click installs the whole declared set, and their
-                        // own required mods are pulled in as well.
-                        if (choice.version() == null) {
-                            // An optional mod without a matching file cannot break the game, so it
-                            // is skipped instead of being reported as a missing requirement.
-                            continue;
-                        }
-                        plan.optionalFiles.add(Pair.pair(resolved, choice.version()));
-                        if (!present(modsDir, choice.version())) {
-                            plan.files.add(Pair.pair(resolved, choice.version()));
-                        }
-                        queue.add(choice.version());
+                    // FSL: optional dependencies are recognised and offered as well -- the author
+                    // declared them, so the launcher must not pretend it saw nothing.
+                    if (type != RemoteAddon.DependencyType.REQUIRED && type != RemoteAddon.DependencyType.OPTIONAL) {
                         continue;
                     }
-                    if (choice.problem() != null) {
-                        plan.constraintWarnings.add(choice.problem());
-                    }
-                    if (choice.version() == null) {
-                        plan.unavailable.add(constraint != null && constraint.isPinned()
-                                ? resolved.title() + " (" + constraint.describe() + ")"
-                                : resolved.title());
+                    if (dependency.getSource() == null || dependency.getId() == null) {
+                        plan.unresolvedDeclarations++;
                         continue;
                     }
-                    if (present(modsDir, choice.version())) {
-                        plan.alreadyPresent.add(resolved.title());
-                    } else {
-                        plan.files.add(Pair.pair(resolved, choice.version()));
+                    if (!visited.add(dependencyKey(dependency.getSource(), dependency.getId()))) continue;
+                    // FSL: honour what this very dependency entry declares -- either the exact version
+                    // the author built against or a version range -- instead of always taking the newest
+                    // file of the dependency project. A declaration whose range cannot be parsed falls
+                    // back to "no constraint" instead of taking the whole install down with it.
+                    @Nullable DependencyConstraint constraint;
+                    try {
+                        constraint = DependencyConstraint.of(dependency, current.name());
+                    } catch (Exception e) {
+                        LOG.warning("Failed to read the version constraint of " + dependency.getId(), e);
+                        constraint = null;
                     }
-                    queue.add(choice.version());
-                } catch (Exception e) {
-                    LOG.warning("Failed to resolve dependency " + dependency.getId(), e);
+                    // FSL: CurseForge dependencies carry no version information at all, so the publish
+                    // time of the requiring file is the only hint available.
+                    pendings.add(new PendingDependency(dependency, type, current, constraint,
+                            dependency.getSource() == RemoteAddon.Source.CURSEFORGE));
                 }
             }
+            if (pendings.isEmpty()) break;
+
+            // FSL: all declarations of one level are looked up at the same time and the next level is
+            // only walked once this one is known. Every declaration costs a project lookup plus a
+            // version listing, so resolving them one after another meant one click waited for the
+            // sum of all those round trips -- seconds of nothing on screen -- before the first file
+            // was even requested.
+            List<CompletableFuture<DependencyOutcome>> lookups = new ArrayList<>(pendings.size());
+            for (PendingDependency pending : pendings) {
+                lookups.add(CompletableFuture.supplyAsync(
+                        () -> lookupDependency(pending, provider, gameVersion, modLoaders), Schedulers.io()));
+            }
+
+            List<RemoteAddon.Version> nextLevel = new ArrayList<>();
+            for (int i = 0; i < pendings.size(); i++) {
+                PendingDependency pending = pendings.get(i);
+                DependencyOutcome outcome;
+                try {
+                    outcome = lookups.get(i).join();
+                } catch (CompletionException e) {
+                    LOG.warning("Failed to resolve dependency " + pending.dependency().getId(), e.getCause());
+                    plan.failed.add(pending.dependency().getId());
+                    continue;
+                }
+                if (outcome.failure() != null) {
+                    plan.failed.add(outcome.failure());
+                    continue;
+                }
+                RemoteAddon resolved = outcome.resolved();
+                if (resolved == null || resolved == RemoteAddon.BROKEN) {
+                    // FSL: the dependency project could not be looked up at all. Report it rather
+                    // than dropping it silently, which hid missing required mods completely.
+                    plan.unavailable.add(pending.dependency().getId());
+                    continue;
+                }
+                VersionChoice choice = outcome.choice();
+                if (choice == null) {
+                    plan.unavailable.add(resolved.title());
+                    continue;
+                }
+                if (pending.type() == RemoteAddon.DependencyType.OPTIONAL) {
+                    // An optional mod without a matching file cannot break the game, so it is
+                    // skipped instead of being reported as a missing requirement.
+                    if (choice.version() == null) continue;
+                    // FSL: optional dependencies the author declared are installed together with the
+                    // required ones -- one click installs the whole declared set, and their own
+                    // required mods are pulled in as well.
+                    plan.optionalFiles.add(Pair.pair(resolved, choice.version()));
+                    if (!present(modsDir, choice.version())) {
+                        plan.files.add(Pair.pair(resolved, choice.version()));
+                    }
+                    nextLevel.add(choice.version());
+                    continue;
+                }
+                if (choice.problem() != null) {
+                    plan.constraintWarnings.add(choice.problem());
+                }
+                if (choice.version() == null) {
+                    plan.unavailable.add(pending.constraint() != null && pending.constraint().isPinned()
+                            ? resolved.title() + " (" + pending.constraint().describe() + ")"
+                            : resolved.title());
+                    continue;
+                }
+                if (present(modsDir, choice.version())) {
+                    plan.alreadyPresent.add(resolved.title());
+                } else {
+                    plan.files.add(Pair.pair(resolved, choice.version()));
+                }
+                nextLevel.add(choice.version());
+            }
+            level = nextLevel;
         }
 
         // FSL: this file declares nothing -- check what the project declares as a whole and what the
@@ -644,6 +704,55 @@ public class DownloadPage extends Control implements DecoratorPage {
             collectDeclaredByProject(addon, file, plan, provider, gameVersion, modLoaders, modsDir);
         }
         return plan;
+    }
+    /// FSL: the lookup key remembered while walking the declaration graph.
+    private static String dependencyKey(RemoteAddon.Source source, String id) {
+        return source.name() + ":" + id;
+    }
+
+    /// FSL: the declarations of one file. A file whose metadata cannot be read is reported instead of
+    /// aborting the whole walk -- the requirements found so far still get installed, and the player is
+    /// told that one link of the chain could not be checked.
+    private static List<RemoteAddon.Dependency> declaredDependencies(RemoteAddon.Version file, DependencyPlan plan) {
+        try {
+            return file.dependencies();
+        } catch (Exception e) {
+            LOG.warning("Failed to read the dependency declarations of " + file.name(), e);
+            plan.failed.add(file.name());
+            return List.of();
+        }
+    }
+
+    /// FSL: one dependency declaration waiting to be looked up on the mod site.
+    private record PendingDependency(RemoteAddon.Dependency dependency, RemoteAddon.DependencyType type,
+                                     RemoteAddon.Version requiring, @Nullable DependencyConstraint constraint,
+                                     boolean inferByPublishTime) {
+    }
+
+    /// FSL: what looking one declaration up produced -- either the project together with the file
+    /// chosen for it, or the reference that could not be read at all.
+    private record DependencyOutcome(@Nullable RemoteAddon resolved, @Nullable VersionChoice choice,
+                                     @Nullable String failure) {
+    }
+
+    /// FSL: resolves one declaration: the project behind it and the file matching the instance.
+    private DependencyOutcome lookupDependency(PendingDependency pending, DownloadProvider provider,
+                                               @Nullable GameVersionNumber gameVersion, Set<ModLoaderType> modLoaders) {
+        RemoteAddon.Dependency dependency = pending.dependency();
+        try {
+            RemoteAddon resolved = dependency.load(provider);
+            if (resolved == RemoteAddon.BROKEN) {
+                return new DependencyOutcome(resolved, null, null);
+            }
+            return new DependencyOutcome(resolved,
+                    pickCompatibleVersion(resolved, dependency.getSource().getRepository(), provider, gameVersion,
+                            modLoaders, pending.constraint(), pending.requiring().datePublished(),
+                            pending.inferByPublishTime),
+                    null);
+        } catch (Exception e) {
+            LOG.warning("Failed to resolve dependency " + dependency.getId(), e);
+            return new DependencyOutcome(null, null, dependency.getId());
+        }
     }
 
     /// FSL: fallback for files whose own dependency list is empty. The project level declaration and
@@ -754,8 +863,7 @@ public class DownloadPage extends Control implements DecoratorPage {
         doInstallWithDependencies(addon, file);
     }
 
-    private void doInstallWithDependencies(RemoteAddon addon, RemoteAddon.Version file) {
-        @Nullable GameVersionNumber gameVersion = targetGameVersion();
+private void doInstallWithDependencies(RemoteAddon addon, RemoteAddon.Version file) {
         HMCLGameInstance instance = instanceReference.instance();
         // FSL: without a target instance the dependencies cannot be resolved at all. Saying so beats
         // quietly installing the single file, which looked like "the required mods were dropped".
@@ -771,94 +879,137 @@ public class DownloadPage extends Control implements DecoratorPage {
         }
         DownloadProvider provider = page.getDownloadProvider();
         Path modsDir = instance.getRunDirectory().resolve("mods");
-        Task.supplyAsync(Schedulers.io(), () -> resolveDependencies(addon, file))
-                .whenComplete(Schedulers.javafx(), (plan, exception) -> {
-                    if (exception != null || plan == null) {
-                        // FSL: a failed dependency lookup used to fall through to "install this file
-                        // only", which is exactly the "the launcher never installed the required
-                        // mods" symptom. Say it out loud and let the player decide.
-                        LOG.warning("Failed to resolve the dependencies of " + addon.title(), exception);
-                        Controllers.confirm(i18n("fsl.mods.dependencies.resolve_failed", addon.title()),
-                                i18n("mods.install"), MessageDialogPane.MessageType.WARNING,
-                                () -> download(addon, file), null);
-                        return;
-                    }
-                    // FSL: "one click install" now really is one click -- no second confirmation for
-                    // optional dependencies and no blocking prompt about imperfectly matched versions.
-                    // Everything the declaration requires is fetched right away; warnings that could
-                    // not be honoured are reported after the download, not before it.
-                    if (!plan.constraintWarnings.isEmpty()) {
-                        LOG.warning("Dependencies installed with version constraints not honoured: "
-                                + String.join("; ", plan.constraintWarnings));
-                    }
-                    downloadAll(provider, modsDir, file, plan);
-                }).start();
+
+        // FSL: the picked file is queued for download right away and the dependency lookup runs next
+        // to it; whatever it turns up joins the very same batch. Resolving everything first and only
+        // then opening the download dialog made one click wait for seconds with nothing on screen,
+        // which felt exactly like the click had been ignored.
+        OneClickInstall install = new OneClickInstall();
+        Controllers.taskDialog(
+                Task.composeAsync(Schedulers.io(), () -> install.prepare(provider, modsDir, addon, file))
+                        .whenComplete(Schedulers.javafx(), exception -> install.report(addon, exception)),
+                i18n("message.downloading"), TaskCancellationAction.NORMAL);
     }
 
-    /// FSL: warns when a file picked on a dependency page does not satisfy what the requiring mod
-    /// declared for it, instead of installing it quietly.
-    private @Nullable String dependencySelectionWarning(RemoteAddon.Version file) {
-        @Nullable DependencyConstraint constraint = this.dependencyConstraint;
-        if (constraint == null || constraint.matches(file)) {
-            return null;
-        }
-        return i18n("fsl.mods.dependency.warn.selection",
-                file.name(), constraint.getDeclaredBy(), constraint.describe());
-    }
+    /// FSL: state of a single "install with dependencies" run. The picked file is queued for download
+    /// before the dependency lookup starts and the files it turns up join the very same batch, so the
+    /// player sees the download begin immediately instead of watching an empty dialog for seconds.
+    private final class OneClickInstall {
+        private final Object lock = new Object();
+        private final List<Path> targets = new ArrayList<>();
+        private final List<String> filenames = new ArrayList<>();
+        private @Nullable DependencyPlan plan;
+        private @Nullable Throwable dependencyFailure;
 
-    private void downloadAll(DownloadProvider provider, Path modsDir, RemoteAddon.Version file, DependencyPlan plan) {
-        FileNameSet existing;
-        try {
-            existing = FileNameSet.list(modsDir, null);
-        } catch (IOException e) {
-            LOG.warning("Failed to list " + modsDir, e);
-            existing = new FileNameSet(false);
+        private Task<?> prepare(DownloadProvider provider, Path modsDir, RemoteAddon addon, RemoteAddon.Version file) {
+            return Task.composeAsync(Schedulers.io(), () -> {
+                Files.createDirectories(modsDir);
+                FileNameSet existing = listModsDirectory(modsDir);
+
+                FileDownloadTask mainTask = new FileDownloadTask(
+                        provider.getDownloadCandidates(file.file().url()),
+                        addTarget(modsDir, existing, file),
+                        file.file().getIntegrityCheck());
+                mainTask.setName(file.name());
+
+                Task<List<Void>> dependencyTasks = Task
+                        .supplyAsync(Schedulers.io(), () -> lookupDependencies(addon, file))
+                        .thenComposeAsync(Schedulers.io(), resolvedPlan -> {
+                            this.plan = resolvedPlan;
+                            if (resolvedPlan == null) {
+                                return Task.completed(List.<Void>of());
+                            }
+                            List<Task<Void>> tasks = new ArrayList<>();
+                            for (Pair<RemoteAddon, RemoteAddon.Version> dependency : resolvedPlan.files) {
+                                FileDownloadTask task = new FileDownloadTask(
+                                        provider.getDownloadCandidates(dependency.value().file().url()),
+                                        addTarget(modsDir, existing, dependency.value()),
+                                        dependency.value().file().getIntegrityCheck());
+                                task.setName(dependency.value().name());
+                                tasks.add(task);
+                            }
+                            return Task.allOf(tasks);
+                        });
+
+                return Task.allOf(List.<Task<?>>of(mainTask, dependencyTasks));
+            });
         }
 
-        List<Pair<Path, RemoteAddon.Version>> targets = new ArrayList<>();
-        targets.add(Pair.pair(modsDir.resolve(uniqueFileName(existing, file.file().filename())), file));
-        for (Pair<RemoteAddon, RemoteAddon.Version> dependency : plan.files) {
-            targets.add(Pair.pair(modsDir.resolve(uniqueFileName(existing, dependency.value().file().filename())),
-                    dependency.value()));
-        }
-
-        Controllers.taskDialog(Task.composeAsync(() -> {
-            Files.createDirectories(modsDir);
-            List<Task<Void>> tasks = new ArrayList<>();
-            for (Pair<Path, RemoteAddon.Version> target : targets) {
-                FileDownloadTask task = new FileDownloadTask(
-                        provider.getDownloadCandidates(target.value().file().url()),
-                        target.key(), target.value().file().getIntegrityCheck());
-                task.setName(target.value().name());
-                tasks.add(task);
+        private static FileNameSet listModsDirectory(Path modsDir) {
+            try {
+                return FileNameSet.list(modsDir, null);
+            } catch (IOException e) {
+                // FSL: an unreadable mods folder must not stop the download -- falling back to a
+                // case-insensitive name set only costs an extra rename, never an overwritten file.
+                LOG.warning("Failed to list " + modsDir, e);
+                return new FileNameSet(false);
             }
-            return Task.allOf(tasks);
-        }).whenComplete(Schedulers.javafx(), exception -> {
+        }
+
+        private @Nullable DependencyPlan lookupDependencies(RemoteAddon addon, RemoteAddon.Version file) {
+            try {
+                return resolveDependencies(addon, file);
+            } catch (Exception e) {
+                // FSL: a failing lookup must never cancel the download that is already running -- the
+                // picked file is installed and the gap is reported once the batch has finished.
+                this.dependencyFailure = e;
+                return null;
+            }
+        }
+
+        private Path addTarget(Path modsDir, FileNameSet existing, RemoteAddon.Version version) {
+            // FSL: two mods can ship a file of the same name, so reserving the target name and queuing
+            // the download have to happen under one lock -- otherwise both would pick the same path.
+            synchronized (lock) {
+                Path target = modsDir.resolve(uniqueFileName(existing, version.file().filename()));
+                targets.add(target);
+                filenames.add(version.file().filename());
+                return target;
+            }
+        }
+
+        private void report(RemoteAddon addon, @Nullable Throwable exception) {
             if (exception != null) {
-                if (!(exception instanceof CancellationException)) {
-                    // FSL: one broken URL used to abort the whole batch with a bare error, leaving a
-                    // half-installed set without saying which files are missing. Report the gaps
-                    // explicitly -- the next attempt only fetches what is still absent.
-                    List<String> missing = new ArrayList<>();
-                    for (Pair<Path, RemoteAddon.Version> target : targets) {
-                        if (!Files.exists(target.key())) {
-                            missing.add(target.value().file().filename());
+                if (exception instanceof CancellationException) {
+                    return;
+                }
+                // FSL: one broken URL used to abort the whole batch with a bare error, leaving a
+                // half-installed set without saying which files are missing. Report the gaps
+                // explicitly -- the next attempt only fetches what is still absent.
+                List<String> missing = new ArrayList<>();
+                synchronized (lock) {
+                    for (int i = 0; i < targets.size(); i++) {
+                        if (!Files.exists(targets.get(i))) {
+                            missing.add(filenames.get(i));
                         }
                     }
-                    if (missing.isEmpty()) {
-                        Controllers.dialog(I18n.localizeErrorMessage(exception),
-                                i18n("install.failed.downloading"), MessageDialogPane.MessageType.ERROR);
-                    } else {
-                        Controllers.dialog(i18n("fsl.mods.dependencies.partial", String.join(", ", missing)),
-                                i18n("install.failed.downloading"), MessageDialogPane.MessageType.ERROR);
-                    }
                 }
+                if (missing.isEmpty()) {
+                    Controllers.dialog(I18n.localizeErrorMessage(exception),
+                            i18n("install.failed.downloading"), MessageDialogPane.MessageType.ERROR);
+                } else {
+                    Controllers.dialog(i18n("fsl.mods.dependencies.partial", String.join(", ", missing)),
+                            i18n("install.failed.downloading"), MessageDialogPane.MessageType.ERROR);
+                }
+                return;
+            }
+
+            DependencyPlan plan = this.plan;
+            if (plan == null) {
+                // FSL: the picked file is already on disk at this point, so the message must no longer
+                // ask whether to install it alone -- it only states that its requirements are missing.
+                LOG.warning("Failed to resolve the dependencies of " + addon.title(), dependencyFailure);
+                Controllers.dialog(i18n("fsl.mods.dependencies.resolve_failed_installed", addon.title()),
+                        i18n("mods.install"), MessageDialogPane.MessageType.WARNING);
                 return;
             }
             // FSL: the closing message states what was actually looked at -- a bare "nothing to
             // install" made the player believe the launcher had never read the declaration.
             if (!plan.unavailable.isEmpty()) {
                 Controllers.dialog(i18n("fsl.mods.dependencies.missing", String.join(", ", plan.unavailable)),
+                        i18n("mods.install"), MessageDialogPane.MessageType.WARNING);
+            } else if (!plan.failed.isEmpty()) {
+                Controllers.dialog(i18n("fsl.mods.dependencies.failed", String.join(", ", plan.failed)),
                         i18n("mods.install"), MessageDialogPane.MessageType.WARNING);
             } else if (!plan.files.isEmpty()) {
                 // FSL: optional dependencies are downloaded along with the required ones, so the
@@ -888,7 +1039,24 @@ public class DownloadPage extends Control implements DecoratorPage {
                                 String.join("\n\n", plan.constraintWarnings)),
                         i18n("mods.install"), MessageDialogPane.MessageType.WARNING);
             }
-        }), i18n("message.downloading"), TaskCancellationAction.NORMAL);
+            // FSL: when the safety bounds stopped the walk, say so instead of leaving deeper
+            // requirements silently uninstalled.
+            if (plan.limited) {
+                Controllers.showToast(i18n("fsl.mods.dependencies.limited",
+                        MAX_AUTO_DEPENDENCIES, MAX_DEPENDENCY_DEPTH));
+            }
+        }
+    }
+
+    /// FSL: warns when a file picked on a dependency page does not satisfy what the requiring mod
+    /// declared for it, instead of installing it quietly.
+    private @Nullable String dependencySelectionWarning(RemoteAddon.Version file) {
+        @Nullable DependencyConstraint constraint = this.dependencyConstraint;
+        if (constraint == null || constraint.matches(file)) {
+            return null;
+        }
+        return i18n("fsl.mods.dependency.warn.selection",
+                file.name(), constraint.getDeclaredBy(), constraint.describe());
     }
 
     /// FSL: a file name that is not used in the target folder yet, so nothing gets overwritten.

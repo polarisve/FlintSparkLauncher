@@ -130,6 +130,17 @@ public final class Instances {
                     .whenComplete(Schedulers.javafx(), (result, exception) -> {
                         if (exception != null || !Boolean.TRUE.equals(result)) {
                             Controllers.dialog(i18n("instance.manage.remove.failed"), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
+                        } else {
+                            // FSL: the repository that removed the instance is not necessarily the one the
+                            // home page observes, and the removal itself published no notification the home
+                            // page could react to. Refresh the selected repository explicitly so its new
+                            // snapshot reaches every listener and the "installed" chip drops the instance.
+                            HMCLGameRepository selected = GameDirectoryManager.getSelectedRepository();
+                            org.jackhuang.hmcl.util.logging.Logger.LOG.info("[FSL] instance removed: id=" + instanceId
+                                    + ", removedBy=" + System.identityHashCode(repository)
+                                    + ", selected=" + System.identityHashCode(selected));
+                            if (selected != null)
+                                selected.refreshAsync().start();
                         }
                     }).start();
         });
