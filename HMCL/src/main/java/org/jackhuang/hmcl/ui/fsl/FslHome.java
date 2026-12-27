@@ -218,7 +218,21 @@ public final class FslHome {
     /// Card with the newest Minecraft release and snapshot from the version manifest. Each row has an
     /// install button, or shows "installed" when an instance with that name already exists.
     private static VBox createVersionNews() {
-        VBox card = Fsl.card(i18n("fsl.home.news.title"));
+        VBox card = Fsl.card();
+
+        // FSL: the title row also carries the way into the version history, which used to be a folder
+        // listing opened in a browser. It is an HBox like the news rows below, so rebuild() skips it
+        // by style class instead of by node type.
+        Label newsTitle = Fsl.title(i18n("fsl.home.news.title"));
+        Button versionsEntry = Fsl.button(i18n("fsl.versions.entry"), SVG.LIST, Fsl.ButtonKind.GHOST);
+        versionsEntry.setOnAction(e -> FslVersionsPage.open());
+        Region titleSpacer = new Region();
+        HBox.setHgrow(titleSpacer, Priority.ALWAYS);
+        HBox titleRow = new HBox(8, newsTitle, titleSpacer, versionsEntry);
+        titleRow.getStyleClass().add("fsl-news-title-row");
+        titleRow.setAlignment(Pos.CENTER_LEFT);
+        card.getChildren().add(titleRow);
+
         Label status = Fsl.muted(i18n("fsl.home.news.loading"));
         card.getChildren().add(status);
 
@@ -245,7 +259,8 @@ public final class FslHome {
                     final org.jackhuang.hmcl.download.game.GameRemoteVersion releaseVersion = release;
                     final org.jackhuang.hmcl.download.game.GameRemoteVersion snapshotVersion = snapshot;
                     Runnable rebuild = () -> {
-                        card.getChildren().removeIf(node -> node instanceof javafx.scene.layout.HBox);
+                        card.getChildren().removeIf(node -> node instanceof javafx.scene.layout.HBox
+                                && !node.getStyleClass().contains("fsl-news-title-row"));
                         if (releaseVersion != null)
                             card.getChildren().add(newsRow(i18n("fsl.home.news.release"), releaseVersion));
                         // A snapshot older than the release is not news

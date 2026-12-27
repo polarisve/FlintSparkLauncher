@@ -1,5 +1,6 @@
-﻿# FSL 一键发版：改版本号 -> 编译并签名 -> 生成 update.json -> 发布到 Gitee 和 GitHub Releases
-# 两边同时上传；启动器优先从 Gitee 检查和下载更新，Gitee 不通再用 GitHub
+﻿# FSL 一键发版：改版本号 -> 编译并签名 -> 生成 update.json -> 发布到 GitHub、腾讯云 COS、Gitee
+# 三个源同时上传（腾讯云没配就自动跳过）；启动器按 GitHub -> 腾讯云 -> Gitee 的顺序检查更新，
+# 下载时实测各源速度选最快的，GitHub 被墙也不影响升级
 # 用法（在 FSL 目录里）:
 #   powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.1 -Notes "修复了xxx`n新增了xxx"
 # 发版会自动额外生成 FSL-<版本>-win-x64.zip（exe + jre-x64 内置运行时 + 预置 JavaFX），
@@ -389,24 +390,57 @@ if ($sha1 -notmatch '^[0-9a-f]{40}$' -or $sha1 -eq ('0' * 40)) {
 }
 Write-Host "jar SHA-1 = $sha1"
 
-# 2026-12-13 用户决定（方案 A 配额淘汰）：Gitee 装得下就保留全部历史版本的 jar / exe，
-# 装不下时从最老的版本开始整版清掉安装包、只留 update.json。因此 jar 首选 Gitee 直链（国内快），
-# GitHub 直链放 mirrors 兜底（海外用户 + Gitee 异常时客户端自动切换）。
-# 单版本 jar+exe 约 23 MB，1024 MB 配额约能并存放 43 个版本，超出后按最老优先淘汰。
+# 腾讯云 COS 配置：键都在 fsl-secrets.properties 里（tencent.secret.id / tencent.secret.key /
+# tencent.cos.bucket / tencent.cos.region，可选 tencent.cos.base 自定义加速域名）。
+# 缺任意一项就整块跳过腾讯云，本次只发 GitHub、Gitee 索引照样刷新 —— 老版本用户不会断更。
+$secretFile = Join-Path $root "fsl-secrets.properties"
+function Get-Cfg([string]$key) {
+    if (-not (Test-Path $secretFile)) { return "" }
+    $hit = @(Get-Content $secretFile -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$key=*" }) | Select-Object -Last 1
+    if (-not $hit) { return "" }
+    return (($hit -replace ("^" + [regex]::Escape($key) + "="), '') -replace '^"|"$', '').Trim()
+}
+$script:TencentSecretId = Get-Cfg "tencent.secret.id"
+$script:TencentSecretKey = Get-Cfg "tencent.secret.key"
+$script:TencentBucket = Get-Cfg "tencent.cos.bucket"
+$script:TencentRegion = Get-Cfg "tencent.cos.region"
+$script:TencentCosBase = (Get-Cfg "tencent.cos.base").TrimEnd('/')
+if (-not $script:TencentCosBase -and $script:TencentBucket -and $script:TencentRegion) {
+    $script:TencentCosBase = "https://$($script:TencentBucket).cos.$($script:TencentRegion).myqcloud.com"
+}
+if ($script:TencentCosBase -and (-not $script:TencentSecretId -or -not $script:TencentSecretKey -or -not $script:TencentBucket -or -not $script:TencentRegion)) {
+    Write-Host "警告：腾讯云只配了一半（缺 secret.id / secret.key / bucket / region 之一），本次跳过腾讯云" -ForegroundColor Yellow
+    $script:TencentCosBase = ""
+}
+if (-not $script:TencentCosBase) {
+    Write-Host "腾讯云 COS 未配置，本次只发 GitHub + Gitee 更新索引" -ForegroundColor Yellow
+} else {
+    Write-Host "腾讯云 COS 已配置：$($script:TencentCosBase)"
+}
+
+# 2026-12-26 用户决定：新版本发布到 GitHub（首选）和腾讯云 COS（国内加速 + 备份），
+# Gitee 从此冻结成历史存档 —— 只保留 latest 更新索引供老版本升级，不再上传任何安装包。
+# 因此 jar 首选 GitHub 直链，腾讯云直链放 mirrors 兜底；客户端会实测两个源的速度，
+# 国内通常走腾讯云，GitHub 被墙时也能正常下载。
 $githubJarUrl = "https://github.com/$repo/releases/download/$tag/FSL-$Version.jar"
+$tencentJarUrl = if ($script:TencentCosBase) { "$script:TencentCosBase/fsl/versions/$Version/FSL-$Version.jar" } else { "" }
 $update = [ordered]@{
     version   = $Version
-    jar       = "https://gitee.com/$repo/releases/download/$tag/FSL-$Version.jar"
-    mirrors   = @($githubJarUrl)
+    jar       = $githubJarUrl
     jarsha1   = $sha1
     force     = [bool]$Force
     changelog = ($Notes -replace '`n', "`n")
-    page      = "https://gitee.com/$repo/releases/tag/$tag"
+    page      = "https://github.com/$repo/releases/tag/$tag"
 }
+$mirrors = @()
+if ($tencentJarUrl) { $mirrors += $tencentJarUrl }
+# 腾讯云还没配置时不要写空的 mirrors 数组，免得客户端去解析一串空地址
+if ($mirrors.Count -gt 0) { $update["mirrors"] = $mirrors }
 # 整包（exe + jre-x64 + 预置 JavaFX）照常上传到 GitHub 发布页，但 update.json 不写 bundle 字段
 # （2026-11-28 用户决定：所有版本的 update.json 都不带整包下载链接）。
 # 启动器自更新只认 jar/mirrors/jarsha1，去掉 bundle 不影响更新。
-# 例外：Gitee 余量不足时，Gitee 侧那份 update.json 会在 Gitee 任务里被改回 GitHub 直链（见下）。
+# GitHub 与腾讯云共用这份 update.json（jar 指向 GitHub、mirrors 指向腾讯云）；
+# Gitee 侧会另生成一份把 jar 指向腾讯云的变体，见下面 Gitee 发布段。
 $json = Join-Path $out "update.json"
 [IO.File]::WriteAllText($json, ($update | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
 
@@ -436,7 +470,7 @@ if ($zipPath) {
 
 if ($NoUpload) { Write-Host "没有上传（-NoUpload）"; exit 0 }
 
-# 4. Gitee 和 GitHub 同时发布（两个后台任务并行上传，不分先后）
+# 4. GitHub、腾讯云 COS、Gitee 同时发布（三个后台任务并行上传，不分先后；腾讯云未配置时自动跳过）
 $secrets = Get-Content (Join-Path $root "fsl-secrets.properties") -Encoding UTF8
 $giteeToken = (($secrets | Where-Object { $_ -like "gitee.token=*" }) -replace '^gitee\.token=', '').Trim()
 if (-not $giteeToken) { throw "fsl-secrets.properties 里没有 gitee.token" }
@@ -496,9 +530,8 @@ $releaseBodyNoBundle = $releaseBody
 # Gitee 附件配额只有 1 GB：装得下就全留，装不下时先从最老的版本开始清掉 jar / exe。
 # 所以下载说明要讲清"本页不一定有老版本的包"，同时给出 GitHub 全量入口，免得用户点到空附件页
 $releaseBodyNoBundle += "`n`n### 下载`n" +
-    "国内推荐：本页附件 FSL-$Version.jar（约 11 MB，启动器自更新用的核心包）`n" +
-    "完整安装包 / 历史版本：https://github.com/$repo/releases`n" +
-    "说明：Gitee 附件空间有限（上限 1 GB），满时会从最老的版本开始清掉安装包，老版本请到 GitHub 下载。"
+    "最新版本请到 GitHub 发布页下载：https://github.com/$repo/releases`n" +
+    "说明：Gitee 已停止发布新版本的安装包，本页只保留更新索引（update.json），供 2.0.38 及更早版本检查更新。"
 # 整包说明放最前面，只发给 GitHub：新用户第一眼要看到"解压双击就能用、不需要先装 Java"
 if ($zipPath) {
     $bundleHelp = "### 全新安装（电脑没装 Java 也能用）`n" +
@@ -510,28 +543,29 @@ if ($zipPath) {
 }
 $jobArgs = @($repo, $tag, $Version, $out, $releaseBody, $(if ($zipName) { $zipName } else { "" }))
 
-# Gitee 用不带整包段的正文；GitHub 用完整正文（含整包说明）
-# 配额守卫参数：Gitee 免费版仓库附件总容量 1024 MB，留 8 MB 缓冲给 update.json、latest 索引这类零碎附件；
-# 空间够就不删任何老版本，装不下才从最老的版本开始整版淘汰；至少保留最新 1 个版本不动。
-$GiteeMinKeep = 1
-$GiteeQuotaMB = 1024
-$GiteeQuotaReserveMB = 8
-$giteeJobArgs = @($repo, $tag, $Version, $out, $releaseBodyNoBundle, $(if ($zipName) { $zipName } else { "" }))
-# 发版前先按配额腾空间：把本版的 jar + exe 体量告诉轮转脚本 —— 空间够就一个都不删，
-# 装不下才从最老的版本开始淘汰，删到放得下为止。
-$rotateScript = Join-Path $PSScriptRoot "gitee-rotate.ps1"
-if (-not (Test-Path $rotateScript)) { throw "缺少 $rotateScript，无法执行 Gitee 配额守卫（余量只剩几十 MB，硬传必爆配额）" }
-$needBytesMain = [int64]0
-foreach ($pkgPath in @((Join-Path $out "FSL-$Version.jar"), (Join-Path $out "FSL-$Version.exe"))) {
-    if (Test-Path $pkgPath) { $needBytesMain += (Get-Item $pkgPath).Length }
+# Gitee 只发更新索引：2026-12-26 起不再上传任何安装包，附件配额从此不再是问题
+# Gitee 那份索引单独生成：2.0.38 及更早的版本不做测速、直接拿 jar 字段去下载，
+# 所以把 jar 指向国内最快的腾讯云直链（没配腾讯云就退回 GitHub），mirrors 给出另一个源兜底。
+# 这样老用户从 Gitee 检查到新版本后，下载也不用翻墙。
+$giteeUpFile = Join-Path $out "update.json"
+if ($tencentJarUrl) {
+    $giteeUpdate = [ordered]@{
+        version   = $Version
+        jar       = $tencentJarUrl
+        jarsha1   = $sha1
+        force     = [bool]$Force
+        changelog = ($Notes -replace '`n', "`n")
+        page      = "https://github.com/$repo/releases/tag/$tag"
+        mirrors   = @($githubJarUrl)
+    }
+    $giteeUpFile = Join-Path $out "gitee-update.json"
+    [IO.File]::WriteAllText($giteeUpFile, ($giteeUpdate | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+    $giteeCheck = [IO.File]::ReadAllText($giteeUpFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    if ($giteeCheck.version -ne $Version -or $giteeCheck.jar -ne $tencentJarUrl) { throw "gitee-update.json 回读校验失败" }
 }
-$needMBMain = [math]::Round($needBytesMain / 1MB, 2)
-$rotateOut = @(& $rotateScript -Repo $repo -NeedMB $needMBMain -MinKeep $GiteeMinKeep -QuotaMB $GiteeQuotaMB -ReserveMB $GiteeQuotaReserveMB -WorkDir $out)
-$usedLine = @($rotateOut | Where-Object { $_ -like "GITEE_USED_MB=*" }) | Select-Object -Last 1
-if (-not $usedLine) { throw "gitee-rotate.ps1 没有返回配额数据，停止发布" }
-$usedMBStart = [double](($usedLine -replace '^GITEE_USED_MB=', '').Trim())
-$giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken + @($GiteeQuotaMB, $GiteeQuotaReserveMB, $githubJarUrl, $usedMBStart)) -ScriptBlock {
-    param($repo, $tag, $Version, $out, $changelog, $zipName, $token, $quotaMB, $reserveMB, $githubJarUrl, $usedMBStart)
+$giteeJobArgs = @($repo, $tag, $Version, $out, $releaseBodyNoBundle)
+$giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken) -ScriptBlock {
+    param($repo, $tag, $Version, $out, $changelog, $token)
     $ErrorActionPreference = "Stop"
     function Read-Json($f) { $j = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json; Remove-Item $f; $j }
     $api = "https://gitee.com/api/v5/repos/$repo"
@@ -543,51 +577,28 @@ $giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken +
     Remove-Item $bodyFile
     $rel = Read-Json $resp
     if (-not $rel.id) { throw "Gitee 创建发布失败：$($rel.message)（版本 $tag 可能已经发过了）" }
-    # ---- 配额守卫：老版本清理由 gitee-rotate.ps1 在发版前完成（同一份逻辑可独立跑、支持 -DryRun）----
-    # 这里只按清理后的余量，决定本版要不要把 jar / exe 也放到 Gitee
-    $usedBytes = [int64]([double]$usedMBStart * 1MB)
-
-    # ---- 本版：配额够就 Gitee 也放 jar / exe，不够就只放索引并降级为 GitHub 直链 ----
+    # 只上传 update.json：它是 2.0.38 及更早版本唯一的升级入口（那些版本只认 Gitee / GitHub），
+    # jar 指向 GitHub 直链、mirrors 指向腾讯云，老用户测速后照样能拿到新版本
+    # 有 gitee-update.json 就用它（jar 指向腾讯云，给不做测速的老版本用），否则用标准 update.json
     $upFile = Join-Path $out "update.json"
-    $needBytes = [int64]0
-    foreach ($p in @((Join-Path $out "FSL-$Version.jar"), (Join-Path $out "FSL-$Version.exe"))) {
-        if (Test-Path $p) { $needBytes += (Get-Item $p).Length }
+    $giteeVariant = Join-Path $out "gitee-update.json"
+    if (Test-Path $giteeVariant) { $upFile = $giteeVariant }
+    $assets = @("update.json")
+    # 同名附件不能重复上传：补发同一版本时先把旧的 update.json 删掉
+    $listFile = Join-Path $out "gitee-assets.json"
+    curl.exe -s -m 60 -o $listFile "$api/releases/$($rel.id)/attach_files?access_token=$token&per_page=100"
+    $oldFiles = @(Get-Content $listFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+    Remove-Item $listFile -Force
+    foreach ($a in @($oldFiles | Where-Object { $_.name -eq "update.json" })) {
+        curl.exe -s -m 60 -o NUL -X DELETE "$api/releases/$($rel.id)/attach_files/$($a.id)?access_token=$token"
     }
-    $freeMB = [math]::Round(($quotaMB * 1MB - $usedBytes) / 1MB, 2)
-    "Gitee 清理后已用 {0:N2} MB、余量 {1:N2} MB，本版安装包需 {2:N2} MB" -f ($usedBytes / 1MB), $freeMB, ($needBytes / 1MB)
-    $pkgAssets = @()
-    if (($usedBytes + $needBytes) -le (($quotaMB - $reserveMB) * 1MB)) {
-        $pkgAssets = @(@("FSL-$Version.jar", "FSL-$Version.exe") | Where-Object { Test-Path (Join-Path $out $_) })
-    }
-    else {
-        # 余量不够：本版只发索引，而且索引要指向 GitHub，不能让客户端去 Gitee 拿一个不存在的包
-        $oldUp = Get-Content $upFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        $degraded = [ordered]@{
-            version   = $Version
-            jar       = $githubJarUrl
-            mirrors   = @($githubJarUrl)
-            jarsha1   = [string]$oldUp.jarsha1
-            force     = [bool]$oldUp.force
-            changelog = [string]$oldUp.changelog
-            page      = "https://gitee.com/$repo/releases/tag/$tag"
-        }
-        # 另存一份降级版：不能覆盖 $out\update.json，GitHub 任务正在并发上传同一个文件
-        $upFile = Join-Path $out "gitee-degraded-update.json"
-        [IO.File]::WriteAllText($upFile, ($degraded | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
-        "警告：Gitee 余量不足（剩 $freeMB MB，需 {0:N2} MB），本版安装包只放 GitHub，Gitee 索引已降级为 GitHub 直链" -f ($needBytes / 1MB)
-    }
-    # 上传清单：附件名 → 本地文件（降级时 update.json 指向降级版，其余情况就是标准版）
-    $uploadMap = [ordered]@{ "update.json" = $upFile }
-    foreach ($n in $pkgAssets) { $uploadMap[$n] = Join-Path $out $n }
-    $assets = @($uploadMap.Keys)
-    foreach ($name in $assets) {
-        $file = $uploadMap[$name]
-        curl.exe -s -m 1800 -o $resp -X POST -F "access_token=$token" -F "file=@$file" "$api/releases/$($rel.id)/attach_files"
-        $asset = Read-Json $resp
-        if ($asset.name -ne $name) { throw "Gitee 上传 $name 失败：$($asset.message)" }
-        "Gitee 已上传 $name"
-    }
-    # 发布后回读附件清单：缺件立刻报错，不再出现 v2.0.32 那种「发完了但 jar/exe 静默没传」的情况
+    # $out 路径含空格，@ 引用要加引号；再用 filename= 固定附件名，避免被本地文件名带歪
+    $upArg = 'file=@' + '"' + $upFile + '";filename=update.json'
+    curl.exe -s -m 120 -o $resp -X POST -F "access_token=$token" -F $upArg "$api/releases/$($rel.id)/attach_files"
+    $asset = Read-Json $resp
+    if ($asset.name -ne "update.json") { throw "Gitee 上传 update.json 失败：$($asset.message)" }
+    "Gitee 已上传 update.json"
+    # 发布后回读附件清单：缺件立刻报错，不再出现 v2.0.32 那种「发完了但附件静默没传」的情况
     $checkFile = Join-Path $out "gitee-check.json"
     curl.exe -s -m 60 -o $checkFile "$api/releases/$($rel.id)/attach_files?access_token=$token&per_page=100"
     $have = @((Get-Content $checkFile -Raw -Encoding UTF8 | ConvertFrom-Json) | ForEach-Object { $_.name })
@@ -595,7 +606,7 @@ $giteeJob = Start-Job -Name "Gitee" -ArgumentList ($giteeJobArgs + $giteeToken +
     foreach ($need in $assets) {
         if ($have -notcontains $need) { throw "Gitee 附件回读缺失：$need（现有：$($have -join ', ')）" }
     }
-    "Gitee 附件核对通过：$($have -join ', ')（滚动保留：Gitee 只留最近几版的安装包，更早版本走 GitHub）"
+    "Gitee 索引核对通过：$($have -join ', ')"
     "Gitee 发布完成：https://gitee.com/$repo/releases/tag/$tag"
 }
 
@@ -627,10 +638,73 @@ $githubJob = Start-Job -Name "GitHub" -ArgumentList ($jobArgs + $githubToken + $
     "GitHub 发布完成：https://github.com/$repo/releases/tag/$tag"
 }
 
-Write-Host "Gitee 和 GitHub 正在同时上传……"
-Wait-Job $giteeJob, $githubJob | Out-Null
+# 腾讯云 COS：新版本的主力国内下载源。版本目录内容不可变 → 长缓存；update.json 索引 → 短缓存
+$tencentJob = $null
+if ($script:TencentCosBase) {
+    $tencentJobArgs = @($script:TencentBucket, $script:TencentRegion, $script:TencentSecretId, $script:TencentSecretKey, $Version, $out, $(if ($zipName) { $zipName } else { "" }))
+    $tencentJob = Start-Job -Name "Tencent" -ArgumentList $tencentJobArgs -ScriptBlock {
+        param($bucket, $region, $secretId, $secretKey, $Version, $out, $zipName)
+        $ErrorActionPreference = "Stop"
+        $h = "$bucket.cos.$region.myqcloud.com"
+        # COS 的 SHA1 签名：signKey = HMAC-SHA1(secretKey, keyTime)，
+        # stringToSign = "sha1\n" + keyTime + "\n" + SHA1(formatString) + "\n"，只签 host 头
+        function New-CosAuth([string]$method, [string]$key) {
+            $start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $keyTime = "$start;$($start + 3600)"
+            $hmac1 = New-Object System.Security.Cryptography.HMACSHA1
+            $hmac1.Key = [Text.Encoding]::UTF8.GetBytes($secretKey)
+            $signKey = ([BitConverter]::ToString($hmac1.ComputeHash([Text.Encoding]::UTF8.GetBytes($keyTime))) -replace '-', '').ToLower()
+            $formatString = "$($method.ToLower())`n/$key`n`nhost=$h`n"
+            $sha1 = New-Object System.Security.Cryptography.SHA1CryptoServiceProvider
+            $strSha = ([BitConverter]::ToString($sha1.ComputeHash([Text.Encoding]::UTF8.GetBytes($formatString))) -replace '-', '').ToLower()
+            $stringToSign = "sha1`n$keyTime`n$strSha`n"
+            $hmac2 = New-Object System.Security.Cryptography.HMACSHA1
+            $hmac2.Key = [Text.Encoding]::UTF8.GetBytes($signKey)
+            $sig = ([BitConverter]::ToString($hmac2.ComputeHash([Text.Encoding]::UTF8.GetBytes($stringToSign))) -replace '-', '').ToLower()
+            "q-sign-algorithm=sha1&q-ak=$secretId&q-sign-time=$keyTime&q-key-time=$keyTime&q-header-list=host&q-url-param-list=&q-signature=$sig"
+        }
+        # -T 走流式 PUT，几百 MB 的整包也不会撑爆内存；PUT 覆盖同 key 是幂等的，补发重跑安全
+        function Put-Object([string]$fileName, [string]$key, [string]$cacheControl, [string]$contentType) {
+            $local = Join-Path $out $fileName
+            if (-not (Test-Path $local)) { throw "腾讯云上传缺少本地文件：$local" }
+            $respFile = Join-Path $out "cos-resp.txt"
+            $auth = New-CosAuth "put" $key
+            $code = ([string](& curl.exe -s -m 1800 -o $respFile -w "%{http_code}" -X PUT -T $local `
+                        -H "Authorization: $auth" -H "Cache-Control: $cacheControl" -H "Content-Type: $contentType" `
+                        "https://$h/$key" 2>$null)).Trim()
+            if ($code -ne "200") {
+                $detail = ""
+                if (Test-Path $respFile) { $detail = (Get-Content $respFile -Raw -Encoding UTF8); Remove-Item $respFile -Force }
+                throw "腾讯云上传 $key 失败（HTTP $code）：$detail"
+            }
+            "腾讯云已上传 $key"
+        }
+
+        $verDir = "fsl/versions/$Version"
+        Put-Object "FSL-$Version.jar" "$verDir/FSL-$Version.jar" "max-age=31536000" "application/java-archive"
+        Put-Object "FSL-$Version.exe" "$verDir/FSL-$Version.exe" "max-age=31536000" "application/octet-stream"
+        if ($zipName) { Put-Object $zipName "$verDir/$zipName" "max-age=31536000" "application/zip" }
+        Put-Object "update.json" "$verDir/update.json" "max-age=31536000" "application/json"
+        # 索引放最后上传：它一出现，指向的 jar 必定已经就位
+        Put-Object "update.json" "fsl/update.json" "max-age=60" "application/json"
+        # 回读索引：版本号对不上就说明上传或缓存有问题，直接报错而不是当成功
+        $txt = (& curl.exe -s -m 60 -H "Cache-Control: no-cache" "https://$h/fsl/update.json" 2>$null) -join "`n"
+        $obj = $txt | ConvertFrom-Json
+        if ($obj.version -ne $Version) { throw "腾讯云索引回读异常：version=$($obj.version)，期望 $Version" }
+        "腾讯云发布完成：https://$h/fsl/update.json"
+    }
+}
+
+$jobs = @($githubJob, $giteeJob)
+if ($tencentJob) {
+    $jobs += $tencentJob
+    Write-Host "GitHub、腾讯云、Gitee 正在同时上传……"
+} else {
+    Write-Host "GitHub 和 Gitee 正在同时上传……"
+}
+Wait-Job $jobs | Out-Null
 $failed = @()
-foreach ($job in @($giteeJob, $githubJob)) {
+foreach ($job in $jobs) {
     Receive-Job $job -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
     if ($job.State -ne "Completed") {
         $reason = $job.ChildJobs[0].JobStateInfo.Reason
@@ -639,9 +713,10 @@ foreach ($job in @($giteeJob, $githubJob)) {
     }
     Remove-Job $job
 }
-# 两边都发成功才算发完；有一边失败要修好补发
-if ($failed) { throw "没有发完：$($failed -join '、') 失败，两边都成功才算发布完成" }
-Write-Host "两边都发布完成"
+# 所有源都发成功才算发完；有一个失败要修好补发
+if ($failed) { throw "没有发完：$($failed -join '、') 失败，成功的源也不能算发布完成" }
+$srcDesc = if ($script:TencentCosBase) { "GitHub + 腾讯云 + Gitee 索引" } else { "GitHub + Gitee 索引" }
+Write-Host "全部发布源已完成（$srcDesc）"
 
 # Gitee 不支持 releases/download/latest/ 这类别名（任何文件都 404），但客户端首选检查源用的就是
 # Gitee 的 latest/update.json。这里维护一个 tag=latest 的发布，只放 update.json，每次发版覆盖它，
@@ -683,7 +758,10 @@ function Sync-GiteeLatestIndex {
         }
     }
     # $out 路径含空格，@ 引用要加引号；再用 filename= 固定附件名，避免被本地文件名带歪
-    $idxUpArg = 'file=@' + '"' + (Join-Path $out 'update.json') + '";filename=update.json'
+    # latest 是 2.0.38 及更早版本最先命中的检查源，同样要用 jar 指向腾讯云的变体
+    $idxFile = Join-Path $out 'update.json'
+    if (Test-Path (Join-Path $out 'gitee-update.json')) { $idxFile = Join-Path $out 'gitee-update.json' }
+    $idxUpArg = 'file=@' + '"' + $idxFile + '";filename=update.json'
     curl.exe -s -m 120 -o $tmp -X POST -F "access_token=$token" -F $idxUpArg "$api/releases/$($idx.id)/attach_files"
     $up = Get-Content $tmp -Raw -Encoding UTF8 | ConvertFrom-Json
     Remove-Item $tmp -Force

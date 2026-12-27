@@ -1363,3 +1363,66 @@
 .microsoft-login-dialog .hyperlink:hover {
     -fx-underline: true;
 }
+
+/* --- FSL: version history page --- */
+
+/* The list scrolls on its own; the page background must show through the viewport. */
+.fsl-versions-scroll,
+.fsl-versions-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+.fsl-versions-scroll {
+    -fx-padding: 0;
+    -fx-background-insets: 0;
+}
+
+/* One published version: number and badges on the left, download buttons on the right. */
+.fsl-version-row {
+    -fx-background-color: -fsl2-card;
+    -fx-background-radius: 10;
+    -fx-border-color: -fsl2-card-line;
+    -fx-border-radius: 10;
+    -fx-padding: 10 14 10 14;
+}
+
+.fsl-version-row:hover {
+    -fx-background-color: -fsl2-card-hover;
+    -fx-border-color: -fsl2-border;
+}
+
+.fsl-version-number {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+.fsl-version-tags {
+    -fx-alignment: center-left;
+}
+
+.fsl-version-size {
+    -fx-font-size: 11px;
+}
+
+.fsl-version-tag-latest {
+    -fx-text-fill: -fsl-ember;
+    -fx-border-color: -fsl-ember;
+}
+
+.fsl-version-tag-current {
+    -fx-text-fill: -fsl2-mint;
+}
+
+.fsl-version-artifacts {
+    -fx-alignment: center-right;
+}
+
+/* A file the publisher no longer hosts: readable but clearly not clickable. */
+.fsl-version-missing {
+    -fx-border-color: -fsl2-card-line;
+}
+
+/* Title row of the home news card, which also holds the version history entry. */
+.fsl-news-title-row {
+    -fx-alignment: center-left;
+}

@@ -25,6 +25,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
@@ -49,17 +50,45 @@ public final class Metadata {
     public static final int MINIMUM_SUPPORTED_JAVA_VERSION = 17;
     public static final int RECOMMENDED_JAVA_VERSION = 21;
 
-    // FSL: releases are published on both Gitee and GitHub
-    public static final String PUBLISH_URL = "https://gitee.com/polarisve/FlintSparkLauncher/releases";
+    // FSL 2026-12-26: new releases go to GitHub first, Tencent COS second. Gitee is frozen as an
+    // archive but its update index keeps being refreshed, otherwise every build up to 2.0.38
+    // (which only knows Gitee and GitHub) could never learn about a newer version.
     public static final String GITHUB_PUBLISH_URL = "https://github.com/polarisve/FlintSparkLauncher/releases";
+    public static final String PUBLISH_URL = GITHUB_PUBLISH_URL;
     public static final String DOWNLOAD_URL = PUBLISH_URL;
-    public static final String HMCL_UPDATE_URL = System.getProperty("hmcl.update_source.override",
-            "https://gitee.com/polarisve/FlintSparkLauncher/releases/download/latest/update.json");
+    /// FSL: base URL of the Tencent COS bucket that hosts the releases, e.g.
+    /// https://fsl-1250000000.cos.ap-shanghai.myqcloud.com — an empty value only means
+    /// "this source does not exist yet" and it is skipped instead of being probed.
+    public static final String TENCENT_COS_BASE = System.getProperty("fsl.tencent_cos_base",
+            "https://fsl-1567589261.cos.ap-beijing.myqcloud.com");
+    public static final String GITHUB_UPDATE_URL = GITHUB_PUBLISH_URL + "/latest/download/update.json";
+    public static final String TENCENT_UPDATE_URL = TENCENT_COS_BASE.isEmpty() ? "" : TENCENT_COS_BASE + "/fsl/update.json";
+    /// FSL: the published list of every launcher version, read by the built-in version history page.
+    /// It lives in the same bucket as the update manifest, so it adds no new network destination.
+    public static final String TENCENT_VERSIONS_URL = TENCENT_COS_BASE.isEmpty() ? "" : TENCENT_COS_BASE + "/fsl/versions.json";
+    public static final String GITEE_UPDATE_URL = "https://gitee.com/polarisve/FlintSparkLauncher/releases/download/latest/update.json";
+    public static final String HMCL_UPDATE_URL = System.getProperty("hmcl.update_source.override", GITHUB_UPDATE_URL);
     /// Update sources checked together on every update check; an override replaces all of them.
-    public static final List<String> UPDATE_URLS = System.getProperty("hmcl.update_source.override") != null
-            ? List.of(HMCL_UPDATE_URL)
-            : List.of(HMCL_UPDATE_URL, GITHUB_PUBLISH_URL + "/latest/download/update.json");
+    /// FSL: ordered GitHub, Tencent COS, Gitee. The order only decides which site wins when
+    /// several of them report the same version; the download itself still goes to the site that
+    /// answered the live network test fastest, so a blocked GitHub never stalls an update.
+    public static final List<String> UPDATE_URLS = createUpdateUrls();
     public static final String MANUAL_UPDATE_URL = PUBLISH_URL;
+
+    private static List<String> createUpdateUrls() {
+        String override = System.getProperty("hmcl.update_source.override");
+        if (override != null) {
+            return List.of(override);
+        }
+
+        List<String> urls = new ArrayList<>(3);
+        for (String url : List.of(GITHUB_UPDATE_URL, TENCENT_UPDATE_URL, GITEE_UPDATE_URL)) {
+            if (!url.isEmpty()) {
+                urls.add(url);
+            }
+        }
+        return List.copyOf(urls);
+    }
 
     public static final String DOCS_URL = "https://docs.hmcl.net";
     public static final String CONTACT_URL = "https://discord.gg/PSKcqrQZKP";

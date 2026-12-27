@@ -81,6 +81,9 @@ language-subtag-registry
 # FSL local keys (Azure client ID, CurseForge API key), never commit
 fsl-secrets.properties
 
+# Claude Code local credentials (mirrors fsl-secrets.properties), never commit
+CLAUDE.local.md
+
 # FSL: local reference copies of other launchers (PCL has its own licence; never commit)
 /reference/
 

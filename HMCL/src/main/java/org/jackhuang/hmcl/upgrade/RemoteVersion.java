@@ -241,6 +241,9 @@ public record RemoteVersion(UpdateChannel channel, String version, List<String> 
         String lower = host.toLowerCase(Locale.ROOT);
         if (lower.equals("gitee.com") || lower.endsWith(".gitee.com")) return "Gitee";
         if (lower.equals("github.com") || lower.endsWith(".github.com")) return "GitHub";
+        // FSL: releases are mirrored on Tencent COS as well; keep a readable name instead of the
+        // bare bucket host in the update dialog and the settings page.
+        if (lower.endsWith(".myqcloud.com")) return "Tencent COS";
         // FSL: GitHub accelerators are still GitHub releases; show them as "GitHub" instead of the
         // proxy host name in the settings page.
         if (lower.endsWith("ghfast.top") || lower.endsWith("gh-proxy.com") || lower.endsWith("ghproxy.net"))

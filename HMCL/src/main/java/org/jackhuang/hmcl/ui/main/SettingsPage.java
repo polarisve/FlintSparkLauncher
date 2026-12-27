@@ -37,6 +37,7 @@ import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
+import org.jackhuang.hmcl.ui.fsl.FslVersionsPage;
 import org.jackhuang.hmcl.ui.fsl.ds.Fsl;
 import org.jackhuang.hmcl.ui.fsl.ds.FslToggle;
 import org.jackhuang.hmcl.ui.fsl.ds.FslUpdateCard;
@@ -170,6 +171,22 @@ public final class SettingsPage extends ScrollPane {
 
                 updateListener.invalidated(null);
                 updateSection.getChildren().add(updateCard);
+            }
+
+            {
+                // FSL: 「历史版本」是更新区里的第二张卡，紧跟启动器更新卡。它把全部已发布版本
+                // 列在启动器内，不必再去浏览器翻 COS 目录。
+                FslUpdateCard versionsCard = new FslUpdateCard(
+                        i18n("fsl.versions.entry"), SVG.LIST.createIcon(18));
+                versionsCard.setStatus(i18n("fsl.versions.entry.subtitle"));
+
+                Button versionsButton = Fsl.button(i18n("fsl.versions.open"),
+                        SVG.LIST, Fsl.ButtonKind.SECONDARY);
+                versionsButton.setOnAction(e -> FslVersionsPage.open());
+
+                versionsCard.trailing().setPadding(new Insets(0, 16, 0, 0));
+                versionsCard.trailing().getChildren().add(versionsButton);
+                updateSection.getChildren().add(versionsCard);
             }
 
 
