@@ -297,7 +297,10 @@ public record RemoteVersion(UpdateChannel channel, String version, List<String> 
     /// FSL: GitHub and Gitee answer with a redirect to their CDN; walking it is part of the cost.
     private static final int MAX_PROBE_REDIRECTS = 5;
     /// FSL: hard budget for fetching every update JSON; sites still silent by then are dropped.
-    private static final long FETCH_DEADLINE_MILLIS = 5000;
+    // FSL: GitHub answers the update JSON through two redirects and regularly needs 2.5–3 s from
+    // mainland China and from a proxied overseas exit; a 5 s budget quietly dropped it and left
+    // only the Tencent COS mirror in the update card.
+    private static final long FETCH_DEADLINE_MILLIS = 8000;
 
     /// Bytes per second while reading the start of `url`; 0 if the site cannot be reached.
     /// FSL: redirects are walked by hand instead of through NetworkUtils.resolveConnection, which

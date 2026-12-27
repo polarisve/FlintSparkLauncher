@@ -120,6 +120,8 @@ public final class SettingsPage extends ScrollPane {
 
                 updateListener = any -> {
                     RemoteVersion latest = UpdateChecker.getLatestVersion();
+                    // FSL: source() is already the site picked by the network probe (withFastestSource),
+                    // so the card names exactly the one source the auto-detection chose.
                     String source = latest != null && latest.source() != null
                             ? RemoteVersion.sourceName(latest.source())
                             : null;
