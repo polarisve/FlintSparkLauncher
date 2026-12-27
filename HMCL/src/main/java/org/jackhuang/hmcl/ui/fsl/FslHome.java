@@ -220,15 +220,10 @@ public final class FslHome {
     private static VBox createVersionNews() {
         VBox card = Fsl.card();
 
-        // FSL: the title row also carries the way into the version history, which used to be a folder
-        // listing opened in a browser. It is an HBox like the news rows below, so rebuild() skips it
-        // by style class instead of by node type.
+        // FSL: the title row is an HBox like the news rows below, so rebuild() skips it by style
+        // class instead of by node type. The version history entry point is in the settings page only.
         Label newsTitle = Fsl.title(i18n("fsl.home.news.title"));
-        Button versionsEntry = Fsl.button(i18n("fsl.versions.entry"), SVG.LIST, Fsl.ButtonKind.GHOST);
-        versionsEntry.setOnAction(e -> FslVersionsPage.open());
-        Region titleSpacer = new Region();
-        HBox.setHgrow(titleSpacer, Priority.ALWAYS);
-        HBox titleRow = new HBox(8, newsTitle, titleSpacer, versionsEntry);
+        HBox titleRow = new HBox(8, newsTitle);
         titleRow.getStyleClass().add("fsl-news-title-row");
         titleRow.setAlignment(Pos.CENTER_LEFT);
         card.getChildren().add(titleRow);

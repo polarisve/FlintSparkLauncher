@@ -688,8 +688,14 @@ if ($script:TencentCosBase) {
         # 索引放最后上传：它一出现，指向的 jar 必定已经就位
         Put-Object "update.json" "fsl/update.json" "max-age=60" "application/json"
         # 回读索引：版本号对不上就说明上传或缓存有问题，直接报错而不是当成功
-        $txt = (& curl.exe -s -m 60 -H "Cache-Control: no-cache" "https://$h/fsl/update.json" 2>$null) -join "`n"
-        $obj = $txt | ConvertFrom-Json
+        # 必须落盘再用 UTF8 读：curl 走管道会被控制台编码污染，changelog 里的中文变乱码后 JSON 解析直接报错
+        # （报「传入的对象无效，应为「:」或「}」」），上传其实早已成功，白白把整次发版判成失败
+        $readback = Join-Path $out "cos-readback.json"
+        & curl.exe -s -m 60 -o $readback -H "Cache-Control: no-cache" "https://$h/fsl/update.json" 2>$null | Out-Null
+        $obj = $null
+        try { $obj = (Get-Content $readback -Raw -Encoding UTF8 | ConvertFrom-Json) }
+        catch { throw "腾讯云索引回读解析失败：$($_.Exception.Message)" }
+        finally { Remove-Item $readback -Force -ErrorAction SilentlyContinue }
         if ($obj.version -ne $Version) { throw "腾讯云索引回读异常：version=$($obj.version)，期望 $Version" }
         "腾讯云发布完成：https://$h/fsl/update.json"
     }
@@ -766,6 +772,17 @@ function Sync-GiteeLatestIndex {
     $up = Get-Content $tmp -Raw -Encoding UTF8 | ConvertFrom-Json
     Remove-Item $tmp -Force
     if ($up.name -ne "update.json") { throw "latest 更新索引上传失败：$($up.message)" }
+    # 回读启动器真正请求的别名地址：API 返回上传成功 ≠ 该地址已换成新内容。
+    # 2.0.41 发版时就是因为脚本只校验 API 不看别名，latest 一直停在 2.0.40 却没被发现。
+    $latchFile = Join-Path $out "gitee-latest-readback.json"
+    $cb = [guid]::NewGuid().ToString('N')
+    & curl.exe -sL -m 90 -o $latchFile "https://gitee.com/$repo/releases/download/latest/update.json?cb=$cb" 2>$null | Out-Null
+    $latchVer = $null
+    try { $latchVer = (Get-Content $latchFile -Raw -Encoding UTF8 | ConvertFrom-Json).version } catch { }
+    Remove-Item $latchFile -Force -ErrorAction SilentlyContinue
+    if ($latchVer -ne $Version) {
+        Write-Host "Gitee latest 别名回读为 $latchVer（期望 $Version）：CDN 可能滞后，请稍后复查 https://gitee.com/$repo/releases/download/latest/update.json" -ForegroundColor Yellow
+    }
     "Gitee latest 更新索引已指向 $Version"
 }
 
