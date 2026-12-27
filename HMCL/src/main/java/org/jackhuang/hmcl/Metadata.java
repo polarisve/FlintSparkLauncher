@@ -69,9 +69,10 @@ public final class Metadata {
     public static final String GITEE_UPDATE_URL = "https://gitee.com/polarisve/FlintSparkLauncher/releases/download/latest/update.json";
     public static final String HMCL_UPDATE_URL = System.getProperty("hmcl.update_source.override", GITHUB_UPDATE_URL);
     /// Update sources checked together on every update check; an override replaces all of them.
-    /// FSL: ordered GitHub, Tencent COS, Gitee. The order only decides which site wins when
-    /// several of them report the same version; the download itself still goes to the site that
-    /// answered the live network test fastest, so a blocked GitHub never stalls an update.
+    /// FSL: listed as GitHub, Tencent COS, Gitee, but the order carries no preference — all of
+    /// them are probed concurrently on every update check and the winner is whichever answered
+    /// fastest, then the download uses that single site only. The order only decides the
+    /// fallback when no network test can run at all.
     public static final List<String> UPDATE_URLS = createUpdateUrls();
     public static final String MANUAL_UPDATE_URL = PUBLISH_URL;
 

@@ -33,8 +33,10 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -48,7 +50,25 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public record RemoteVersion(UpdateChannel channel, String version, List<String> urls, Type type, @Nullable IntegrityCheck integrityCheck,
                             boolean preview, boolean force, @Nullable String changelog, @Nullable String page,
-                            String source) {
+                            String source,
+                            /// FSL: what each update source declares for this version, keyed by site name.
+                            /// Kept apart so the check can pick one source afterwards instead of shuffling
+                            /// every URL into one list with the winner on top.
+                            Map<String, List<String>> urlsBySite) {
+
+    /// FSL: a version that already knows its download list only; no per-site view.
+    public RemoteVersion(UpdateChannel channel, String version, List<String> urls, Type type, @Nullable IntegrityCheck integrityCheck,
+                         boolean preview, boolean force, @Nullable String changelog, @Nullable String page,
+                         String source) {
+        this(channel, version, urls, type, integrityCheck, preview, force, changelog, page, source, Map.of());
+    }
+
+    public RemoteVersion {
+        urls = List.copyOf(urls);
+        Map<String, List<String>> copy = new LinkedHashMap<>();
+        urlsBySite.forEach((site, siteUrls) -> copy.put(site, List.copyOf(siteUrls)));
+        urlsBySite = java.util.Collections.unmodifiableMap(copy);
+    }
 
     /// FSL: what a real SHA-1 looks like; anything else is a placeholder.
     private static final Pattern SHA1_PATTERN = Pattern.compile("[0-9a-fA-F]{40}");
@@ -69,24 +89,35 @@ public record RemoteVersion(UpdateChannel channel, String version, List<String> 
 
         List<RemoteVersion> found = new ArrayList<>();
         IOException failure = null;
-        // FSL: the check is bounded by FETCH_DEADLINE_MILLIS in total. Sites that have not
-        // answered by then are dropped, so one blocked site (typically GitHub in mainland
-        // China, which used to burn two 10 s timeouts here) can no longer stall the check.
+        // FSL: every site is asked at the same time and they are all awaited together. The old
+        // loop waited for them one after another against a single deadline, so a slow site could
+        // eat the whole budget and the sites queued behind it were reported as unreachable
+        // without ever being looked at.
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FETCH_DEADLINE_MILLIS);
+        CompletableFuture<Void> allSources = CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]));
+        try {
+            allSources.get(Math.max(deadline - System.nanoTime(), 0), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            LOG.warning("Update sources did not all answer within " + FETCH_DEADLINE_MILLIS + " ms");
+        } catch (InterruptedException e) {
+            futures.forEach(future -> future.cancel(true));
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while checking for update", e);
+        } catch (ExecutionException e) {
+            // A failed site is reported below, one by one.
+        }
+
         for (CompletableFuture<RemoteVersion> future : futures) {
-            long remaining = Math.max(deadline - System.nanoTime(), 0);
-            try {
-                found.add(future.get(remaining, TimeUnit.NANOSECONDS));
-            } catch (TimeoutException e) {
+            if (!future.isDone() || future.isCancelled()) {
                 future.cancel(true);
-                LOG.warning("Update source did not answer within " + FETCH_DEADLINE_MILLIS + " ms: " + e);
+                LOG.warning("Update source did not answer within " + FETCH_DEADLINE_MILLIS + " ms");
                 if (failure == null) failure = new IOException("All update sources failed");
-            } catch (InterruptedException e) {
-                future.cancel(true);
-                Thread.currentThread().interrupt();
-                throw new IOException("Interrupted while checking for update", e);
-            } catch (ExecutionException e) {
-                Throwable cause = e.getCause();
+                continue;
+            }
+            try {
+                found.add(future.join());
+            } catch (CompletionException e) {
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
                 if (cause instanceof CompletionException && cause.getCause() != null) {
                     cause = cause.getCause();
                 }
@@ -106,19 +137,24 @@ public record RemoteVersion(UpdateChannel channel, String version, List<String> 
         for (RemoteVersion v : found) {
             if (VersionNumber.compare(v.version(), newest.version()) > 0) newest = v;
         }
-        List<String> urls = new ArrayList<>(newest.urls());
+
+        // FSL: every source keeps its own download list. The merged list stays as a fallback for
+        // the case where no network test can run; the source actually used is picked afterwards as
+        // a whole, instead of splicing the fastest site's URL to the front of a mixed list.
+        Map<String, List<String>> urlsBySite = new LinkedHashMap<>();
+        List<String> urls = new ArrayList<>();
         for (RemoteVersion v : found) {
-            if (v.version().equals(newest.version()) && Objects.equals(v.integrityCheck(), newest.integrityCheck())) {
-                for (String u : v.urls()) {
-                    if (!urls.contains(u)) urls.add(u);
-                }
+            if (!v.version().equals(newest.version()) || !Objects.equals(v.integrityCheck(), newest.integrityCheck())) {
+                continue;
+            }
+            urlsBySite.put(v.source(), List.copyOf(v.urls()));
+            for (String u : v.urls()) {
+                if (!urls.contains(u)) urls.add(u);
             }
         }
-        // FSL: download from the site that answered the check (Gitee if it answered, since it is
-        // checked first); the update dialog shows that one site as the update source
-        List<String> ordered = orderUrls(urls, newest.source());
-        return new RemoteVersion(newest.channel(), newest.version(), ordered, newest.type(), newest.integrityCheck(),
-                newest.preview(), newest.force(), newest.changelog(), newest.page(), sourceName(ordered.get(0)));
+        return new RemoteVersion(newest.channel(), newest.version(), urls, newest.type(), newest.integrityCheck(),
+                newest.preview(), newest.force(), newest.changelog(), newest.page(),
+                urls.isEmpty() ? newest.source() : sourceName(urls.get(0)), urlsBySite);
     }
 
     /// Sites ("Gitee", "GitHub", ...) this version can be downloaded from, in download order.
@@ -134,88 +170,191 @@ public record RemoteVersion(UpdateChannel channel, String version, List<String> 
     /// The same version, downloaded from `chosen` first (the other site is only a backup if it fails).
     public RemoteVersion withSource(String chosen) {
         return new RemoteVersion(channel, version, orderUrls(urls, chosen), type, integrityCheck,
-                preview, force, changelog, page, chosen);
+                preview, force, changelog, page, chosen, urlsBySite);
     }
 
-    /// FSL: tests the network before downloading. Every site is asked for the first part of the
-    /// jar at the same time; the site that delivers it fastest is downloaded from first, and the
-    /// other site stays as the backup. If no site answers, the current order is kept.
-    public RemoteVersion withFastestSource() {
-        List<String> names = sources();
-        if (names.size() < 2) return this;
-        List<CompletableFuture<Double>> speeds = names.stream()
-                .map(name -> CompletableFuture.supplyAsync(() -> probeSpeed(orderUrls(urls, name).get(0)), Schedulers.io()))
-                .toList();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PROBE_DEADLINE_MILLIS);
-        String best = null;
-        double bestSpeed = 0;
-        for (int i = 0; i < names.size(); i++) {
-            // FSL: the whole test waits at most PROBE_DEADLINE_MILLIS; a site still silent by then counts as unreachable
-            long remaining = Math.max(deadline - System.nanoTime(), 0);
-            double speed;
-            try {
-                speed = speeds.get(i).get(remaining, TimeUnit.NANOSECONDS);
-            } catch (TimeoutException e) {
-                speeds.get(i).cancel(true);
-                speed = 0;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                speed = 0;
-            } catch (ExecutionException e) {
-                speed = 0;
+    /// FSL: one probe per site that can really serve this jar, never one per URL. A site that only
+    /// publishes metadata — Gitee, whose releases carry no jar any more — is not a download source
+    /// and does not take part in the test; once it ships a jar of its own it shows up here by itself.
+    private Map<String, String> probeTargets() {
+        Map<String, String> targets = new LinkedHashMap<>();
+        urlsBySite.forEach((site, siteUrls) -> {
+            for (String url : siteUrls) {
+                if (sourceName(url).equals(site)) {
+                    targets.put(site, url);
+                    break;
+                }
             }
-            LOG.info("Update source " + names.get(i) + " speed: " + Math.round(speed) + " bytes/s");
-            if (speed > bestSpeed) {
-                bestSpeed = speed;
-                best = names.get(i);
+        });
+        for (String url : urls) {
+            targets.putIfAbsent(sourceName(url), url);
+        }
+        return targets;
+    }
+
+    /// FSL: the sites are tested at the same time, and the winner is then used as the update
+    /// source — one site, with the download list that site declares for this version. Nothing is
+    /// put in front of anything else: the site that measured fastest is the only site downloaded
+    /// from, so what the settings page shows and where the jar comes from cannot drift apart.
+    public RemoteVersion withFastestSource() {
+        Map<String, String> targets = probeTargets();
+        if (targets.size() < 2) return this;
+
+        List<String> sites = new ArrayList<>(targets.keySet());
+        List<CompletableFuture<Probe>> probes = new ArrayList<>(sites.size());
+        for (String site : sites) {
+            String url = targets.get(site);
+            probes.add(CompletableFuture.supplyAsync(() -> probeSpeed(url), Schedulers.io()));
+        }
+
+        // FSL: waiting for the probes costs about as long as the slowest of them, never more than
+        // PROBE_DEADLINE_MILLIS; a site still silent when the budget runs out is dropped on its own.
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PROBE_DEADLINE_MILLIS);
+        CompletableFuture<Void> allProbes = CompletableFuture.allOf(probes.toArray(new CompletableFuture<?>[0]));
+        try {
+            allProbes.get(Math.max(deadline - System.nanoTime(), 0), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            LOG.info("Network test stopped waiting after " + PROBE_DEADLINE_MILLIS + " ms");
+        } catch (InterruptedException e) {
+            probes.forEach(probe -> probe.cancel(true));
+            Thread.currentThread().interrupt();
+            return this;
+        } catch (ExecutionException e) {
+            // probeSpeed never throws; a site that cannot be reached simply reports 0 bytes/s.
+        }
+
+        String fastest = null;
+        double fastestSpeed = 0;
+        for (int i = 0; i < sites.size(); i++) {
+            String site = sites.get(i);
+            CompletableFuture<Probe> probe = probes.get(i);
+            Probe result;
+            if (probe.isDone() && !probe.isCancelled() && !probe.isCompletedExceptionally()) {
+                result = probe.getNow(Probe.UNREACHABLE);
+            } else {
+                probe.cancel(true);
+                result = Probe.UNREACHABLE;
+            }
+            if (result == null) result = Probe.UNREACHABLE;
+
+            LOG.info("Network test for " + site + ": " + Math.round(result.speed()) + " bytes/s"
+                    + (result.firstByteMillis() >= 0 ? ", first byte in " + result.firstByteMillis() + " ms" : "")
+                    + " (" + targets.get(site) + ")" + result.trace());
+            if (result.speed() > fastestSpeed) {
+                fastestSpeed = result.speed();
+                fastest = site;
             }
         }
-        if (best == null) {
+
+        if (fastest == null) {
             LOG.warning("No update source answered the network test, keeping " + source);
             return this;
         }
-        LOG.info("Network test picked update source " + best);
-        return withSource(best);
+
+        List<String> chosen = downloadUrlsOf(fastest);
+        if (chosen.isEmpty()) {
+            LOG.warning("Network test picked " + fastest + " but it declares no download for " + version
+                    + ", keeping " + source);
+            return this;
+        }
+
+        LOG.info("Network test chose update source " + fastest + " (" + Math.round(fastestSpeed)
+                + " bytes/s, " + targets.get(fastest) + "), downloading from " + chosen);
+        return new RemoteVersion(channel, version, chosen, type, integrityCheck,
+                preview, force, changelog, page, fastest, urlsBySite);
+    }
+
+    /// FSL: the download list of one site — its own URLs for this jar first, then the rest of what
+    /// that site declares for it (mirrors of the same jar). No other site is mixed in.
+    private List<String> downloadUrlsOf(String site) {
+        List<String> own = new ArrayList<>();
+        List<String> declared = urlsBySite.get(site);
+        if (declared != null) {
+            for (String url : declared) {
+                if (sourceName(url).equals(site) && !own.contains(url)) own.add(url);
+            }
+        }
+        for (String url : urls) {
+            if (sourceName(url).equals(site) && !own.contains(url)) own.add(url);
+        }
+        if (own.isEmpty() && declared != null) {
+            own.addAll(declared);
+        }
+        return List.copyOf(own);
+    }
+
+    /// FSL: one speed measurement: bytes per second, when the first byte of the payload arrived
+    /// (counted from the start of the probe, redirects included) and the redirect chain walked.
+    private record Probe(double speed, long firstByteMillis, String trace) {
+        static final Probe UNREACHABLE = new Probe(0, -1, "");
     }
 
     /// FSL: the network test only has to tell the sites apart, so a small sample is enough.
     private static final int PROBE_BYTES = 8 * 1024;
-    private static final long PROBE_MILLIS = 1500;
-    private static final long PROBE_DEADLINE_MILLIS = 1500;
-    /// FSL: hard budget for fetching every update JSON; slow sites are simply dropped.
-    private static final long FETCH_DEADLINE_MILLIS = 3000;
+    /// FSL: budget of a single connection inside a probe, and of the whole redirect chain.
+    private static final long PROBE_MILLIS = 3000;
+    private static final long PROBE_DEADLINE_MILLIS = 6000;
+    /// FSL: GitHub and Gitee answer with a redirect to their CDN; walking it is part of the cost.
+    private static final int MAX_PROBE_REDIRECTS = 5;
+    /// FSL: hard budget for fetching every update JSON; sites still silent by then are dropped.
+    private static final long FETCH_DEADLINE_MILLIS = 5000;
 
     /// Bytes per second while reading the start of `url`; 0 if the site cannot be reached.
-    private static double probeSpeed(String url) {
+    /// FSL: redirects are walked by hand instead of through NetworkUtils.resolveConnection, which
+    /// resets the timeouts to its own 10 s default and made a single probe wait far longer than
+    /// the budget above.
+    private static Probe probeSpeed(String url) {
         long start = System.nanoTime();
-        HttpURLConnection conn = null;
-        try {
-            conn = NetworkUtils.createHttpConnection(url);
-            conn.setConnectTimeout((int) PROBE_MILLIS);
-            conn.setReadTimeout((int) PROBE_MILLIS);
-            conn = NetworkUtils.resolveConnection(conn);
-            // FSL: resolveConnection resets timeouts to the 10 s default, which made a single
-            // probe wait far longer than the budget above
-            conn.setConnectTimeout((int) PROBE_MILLIS);
-            conn.setReadTimeout((int) PROBE_MILLIS);
-            if (conn.getResponseCode() / 100 != 2) return 0;
-            long read = 0;
-            byte[] buffer = new byte[8192];
-            try (InputStream in = conn.getInputStream()) {
-                int n;
-                while (read < PROBE_BYTES && (n = in.read(buffer)) != -1) {
-                    read += n;
-                    if ((System.nanoTime() - start) / 1_000_000 > PROBE_MILLIS) break;
-                }
+        StringBuilder trace = new StringBuilder();
+        String current = url;
+        for (int hop = 0; hop <= MAX_PROBE_REDIRECTS; hop++) {
+            if (elapsedMillis(start) > PROBE_DEADLINE_MILLIS) {
+                trace.append(" | budget spent before the body arrived");
+                return new Probe(0, -1, trace.toString());
             }
-            double seconds = Math.max((System.nanoTime() - start) / 1e9, 0.001);
-            return read / seconds;
-        } catch (IOException | RuntimeException e) {
-            LOG.warning("Network test failed for " + url, e);
-            return 0;
-        } finally {
-            if (conn != null) conn.disconnect();
+            HttpURLConnection conn = null;
+            try {
+                conn = NetworkUtils.createHttpConnection(current);
+                conn.setConnectTimeout((int) PROBE_MILLIS);
+                conn.setReadTimeout((int) PROBE_MILLIS);
+                int code = conn.getResponseCode();
+                trace.append(" | ").append(code).append(' ').append(URI.create(current).getHost())
+                        .append(" @").append(elapsedMillis(start)).append("ms");
+                if (code / 100 == 3) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null) return new Probe(0, -1, trace.append(" (no Location)").toString());
+                    current = URI.create(current).resolve(location).toString();
+                    continue;
+                }
+                if (code / 100 != 2) return new Probe(0, -1, trace.append(" (not 2xx)").toString());
+
+                long firstByte = -1;
+                long read = 0;
+                byte[] buffer = new byte[8192];
+                try (InputStream in = conn.getInputStream()) {
+                    int n;
+                    while (read < PROBE_BYTES && (n = in.read(buffer)) != -1) {
+                        if (firstByte < 0) firstByte = elapsedMillis(start);
+                        read += n;
+                        if (elapsedMillis(start) > PROBE_DEADLINE_MILLIS) break;
+                    }
+                }
+                double seconds = Math.max((System.nanoTime() - start) / 1e9, 0.001);
+                return new Probe(read / seconds, firstByte, trace.append(" | bytes=").append(read).toString());
+            } catch (IOException | RuntimeException e) {
+                String reason = e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
+                trace.append(" | ").append(reason).append(" @").append(elapsedMillis(start)).append("ms");
+                LOG.warning("Network test failed for " + current + " (" + reason + ")");
+                return new Probe(0, -1, trace.toString());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
+        return new Probe(0, -1, trace.append(" (too many redirects)").toString());
+    }
+
+    private static long elapsedMillis(long start) {
+        return (System.nanoTime() - start) / 1_000_000;
     }
 
     /// Moves the download URLs hosted on `preferred` (e.g. "GitHub") to the front, keeping the rest in order.
