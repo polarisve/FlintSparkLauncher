@@ -34,6 +34,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
@@ -298,6 +299,8 @@ public final class ResourcePackListPage extends ListPageBase<ResourcePackListPag
 
         private final TransitionPane toolbarPane = new TransitionPane();
         private final HBox searchBar = new HBox();
+        // FSL: the toolbar must stay on one row, so the buttons share a tighter style
+        // (.fsl-dense-toolbar) that keeps every label inside the card instead of wrapping or clipping.
         private final HBox toolbarNormal = new HBox();
         private final HBox toolbarSelecting = new HBox();
 
@@ -342,6 +345,7 @@ public final class ResourcePackListPage extends ListPageBase<ResourcePackListPag
                         createToolbarButton2(i18n("button.cancel"), SVG.CANCEL, () ->
                                 listView.getSelectionModel().clearSelection())
                 );
+                initializeToolbar(toolbarSelecting);
 
                 // Search Bar
                 searchBar.setAlignment(Pos.CENTER);
@@ -372,7 +376,6 @@ public final class ResourcePackListPage extends ListPageBase<ResourcePackListPag
                 searchBar.getChildren().setAll(searchField, closeSearchBar);
 
                 // Toolbar Normal
-                toolbarNormal.setAlignment(Pos.CENTER_LEFT);
                 toolbarNormal.setPickOnBounds(false);
                 toolbarNormal.getChildren().setAll(
                         createToolbarButton2(i18n("button.refresh"), SVG.REFRESH, control::refresh),
@@ -384,6 +387,7 @@ public final class ResourcePackListPage extends ListPageBase<ResourcePackListPag
                         createToolbarButton2(i18n("resourcepack.download"), SVG.DOWNLOAD, control::onDownload),
                         createToolbarButton2(i18n("search"), SVG.SEARCH, () -> changeToolbar(searchBar))
                 );
+                initializeToolbar(toolbarNormal);
 
                 FXUtils.onChangeAndOperate(listView.getSelectionModel().selectedItemProperty(),
                         selectedItem -> {
@@ -451,7 +455,20 @@ public final class ResourcePackListPage extends ListPageBase<ResourcePackListPag
             getChildren().setAll(pane);
         }
 
-        private void changeToolbar(HBox newToolbar) {
+        /// Single-row toolbar: left aligned, tightly packed, and never shrinks a button below the width
+        /// its own label needs (an HBox would otherwise squeeze "添加资源包" down to "添加资源...").
+        private static void initializeToolbar(HBox toolbar) {
+            toolbar.setAlignment(Pos.CENTER_LEFT);
+            toolbar.setFillHeight(true);
+            toolbar.getStyleClass().add("fsl-dense-toolbar");
+            for (Node child : toolbar.getChildren()) {
+                if (child instanceof Region region) {
+                    region.setMinWidth(Region.USE_PREF_SIZE);
+                }
+            }
+        }
+
+        private void changeToolbar(Node newToolbar) {
             Node oldToolbar = toolbarPane.getCurrentNode();
             if (newToolbar != oldToolbar) {
                 toolbarPane.setContent(newToolbar, ContainerAnimations.FADE);

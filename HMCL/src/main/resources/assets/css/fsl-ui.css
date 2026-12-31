@@ -1426,3 +1426,19 @@
 .fsl-news-title-row {
     -fx-alignment: center-left;
 }
+
+/* ---------- One row, every label readable ----------
+ * The resource pack / mod toolbars carry six labelled buttons. With the stock JFXButton padding
+ * they were wider than the card, so the last buttons fell outside the visible area (or, with an
+ * earlier wrap-based fix, dropped onto a second row). Tighten padding, gap and font size just
+ * enough that all six stay on a single row in the narrowest supported window. */
+.fsl-dense-toolbar .jfx-tool-bar-button {
+    -fx-padding: 2 6 2 6;
+    -fx-graphic-text-gap: 4;
+    -fx-font-size: 13px;
+}
+
+.fsl-dense-toolbar .jfx-tool-bar-button .svg {
+    -fx-scale-x: 0.8;
+    -fx-scale-y: 0.8;
+}
