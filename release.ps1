@@ -256,6 +256,10 @@ function New-ReleaseBundle {
     if (-not (Test-Path (Join-Path $jreTarget "bin\javaw.exe"))) {
         throw "运行时复制异常：$jreTarget\bin\javaw.exe 缺失（多半是 $StageDir 有残留，清空后重试）"
     }
+    # 残留目录会让 Copy-Item 把运行时再套一层（jre-x64\jre-x64），包能启动但体积白白翻倍，必须拦下
+    if (Test-Path (Join-Path $jreTarget $script:JreDirName)) {
+        throw "运行时被套成了两层：$jreTarget\$($script:JreDirName)（$StageDir 有残留，换新目录后重试）"
+    }
     # 只带预置 JavaFX：.fsl 下还有 config\accounts.json、logs、state 等运行时数据，
     # 整个目录复制会把账号/日志打进公开发布包，这里按白名单精确拷贝
     $depSource = Join-Path $ReleaseDir ".fsl\dependencies\windows-x86_64\openjfx"
@@ -372,7 +376,9 @@ if (-not $SkipBundle) {
 
     $zipName = "FSL-$Version-win-x64.zip"
     $zipPath = Join-Path $out $zipName
-    $stage = Join-Path $root "HMCL\build\bundle-stage"
+    # 暂存目录每次发版都用新名字：这台机器上 Remove-Item 会被安全软件拦掉，
+    # 复用固定目录时残留的 jre-x64 会让 Copy-Item 套成 jre-x64\jre-x64，整包平白多出几十 MB
+    $stage = Join-Path $root ("HMCL\build\bundle-stage-" + (Get-Date -Format 'yyyyMMddHHmmss'))
     $zipSize = New-ReleaseBundle -ExeSource $exe -ExeName $BundleExeName -ReleaseDir $out -StageDir $stage -ZipPath $zipPath
     $zipSha256 = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
     Write-Host ("整包已生成：$zipPath（{0:N1} MB，exe + {1} + 预置 JavaFX）" -f ($zipSize / 1MB), $script:JreDirName)
