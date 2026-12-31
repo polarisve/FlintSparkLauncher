@@ -563,7 +563,7 @@ public class DownloadPage extends Control implements DecoratorPage {
     /// FSL: collects the mods `file` requires (and what those require). For every dependency the
     /// newest file matching the instance's game version and mod loaders is chosen -- never blindly
     /// the newest file of the dependency. Ones already present in the mods folder are skipped.
-private DependencyPlan resolveDependencies(RemoteAddon addon, RemoteAddon.Version file) {
+    private DependencyPlan resolveDependencies(RemoteAddon addon, RemoteAddon.Version file) {
         DownloadProvider provider = page.getDownloadProvider();
         @Nullable GameVersionNumber gameVersion = targetGameVersion();
         Set<ModLoaderType> modLoaders = targetModLoaders();
@@ -705,6 +705,7 @@ private DependencyPlan resolveDependencies(RemoteAddon addon, RemoteAddon.Versio
         }
         return plan;
     }
+
     /// FSL: the lookup key remembered while walking the declaration graph.
     private static String dependencyKey(RemoteAddon.Source source, String id) {
         return source.name() + ":" + id;
@@ -863,7 +864,7 @@ private DependencyPlan resolveDependencies(RemoteAddon addon, RemoteAddon.Versio
         doInstallWithDependencies(addon, file);
     }
 
-private void doInstallWithDependencies(RemoteAddon addon, RemoteAddon.Version file) {
+    private void doInstallWithDependencies(RemoteAddon addon, RemoteAddon.Version file) {
         HMCLGameInstance instance = instanceReference.instance();
         // FSL: without a target instance the dependencies cannot be resolved at all. Saying so beats
         // quietly installing the single file, which looked like "the required mods were dropped".

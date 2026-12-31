@@ -300,7 +300,7 @@ public final class ResourcePackListPage extends ListPageBase<ResourcePackListPag
         private final TransitionPane toolbarPane = new TransitionPane();
         private final HBox searchBar = new HBox();
         // FSL: the toolbar must stay on one row, so the buttons share a tighter style
-        // (.fsl-dense-toolbar) that keeps every label inside the card instead of wrapping or clipping.
+        // (.fsl-toolbar-nowrap) that keeps every label inside the card instead of wrapping or clipping.
         private final HBox toolbarNormal = new HBox();
         private final HBox toolbarSelecting = new HBox();
 
@@ -460,7 +460,7 @@ public final class ResourcePackListPage extends ListPageBase<ResourcePackListPag
         private static void initializeToolbar(HBox toolbar) {
             toolbar.setAlignment(Pos.CENTER_LEFT);
             toolbar.setFillHeight(true);
-            toolbar.getStyleClass().add("fsl-dense-toolbar");
+            toolbar.getStyleClass().add("fsl-toolbar-nowrap");
             for (Node child : toolbar.getChildren()) {
                 if (child instanceof Region region) {
                     region.setMinWidth(Region.USE_PREF_SIZE);
